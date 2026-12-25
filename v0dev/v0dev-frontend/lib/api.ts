@@ -75,7 +75,7 @@ let waking: Promise<void> | null = null;
 
 /** The hosted builder sleeps when nobody uses it. Starting it takes a few seconds. */
 function wake() {
-  waking ??= send<{ ok: true }>("/api/wake", { method: "POST" }, false)
+  waking ??= send<{ ok: true }>("/api/wake", { method: "POST" }, { canWake: false, patience: 90_000 })
     .then(() => undefined)
     .finally(() => {
       waking = null;
@@ -83,20 +83,32 @@ function wake() {
   return waking;
 }
 
-const request = <T>(path: string, init?: RequestInit) => send<T>(`/api/jobs${path}`, init);
+const request = <T>(path: string, init?: RequestInit, options?: Options) => send<T>(`/api/jobs${path}`, init, options);
 
-async function send<T>(url: string, init?: RequestInit, canWake = Boolean(BUILDER)): Promise<T> {
+interface Options {
+  canWake?: boolean;
+  /** How long to wait for a reply, in milliseconds. Uploads have no limit. */
+  patience?: number;
+  /** Set when asking twice does no harm, so a lost request is simply sent again. */
+  repeat?: boolean;
+}
+
+async function send<T>(url: string, init: RequestInit = {}, options: Options = {}): Promise<T> {
+  const { canWake = Boolean(BUILDER), patience = 30_000, repeat = !init.method } = options;
   let response: Response;
   try {
-    response = await fetch(url, init);
+    // When a connection drops briefly, a request can stay unanswered and a browser would wait minutes for it.
+    const limit = repeat ? Math.min(patience, 8000) : patience;
+    response = await fetch(url, Number.isFinite(limit) ? { ...init, signal: AbortSignal.timeout(limit) } : init);
   } catch {
+    if (repeat) return send<T>(url, init, { ...options, repeat: false });
     throw new RequestError(unreachable());
   }
   const body = await response.json().catch(() => null);
   // These come from the sleeping machine's address, so the builder never saw the request and it is safe to repeat.
   if (body === null && canWake && [410, 502].includes(response.status)) {
     await wake();
-    return send<T>(url, init, false);
+    return send<T>(url, init, { ...options, canWake: false });
   }
   // Our own replies are always JSON. Anything else came from something in between.
   if (!response.ok || body === null || typeof body !== "object") {
@@ -117,7 +129,7 @@ export const sendAnswers = (id: string, answers: Record<string, string>) => post
 export const askChange = (id: string, instruction: string) => post<Job>(`/${id}/change`, { instruction }, withKey());
 export const chooseVersion = (id: string, number: number) => post<Job>(`/${id}/choose`, { number });
 export const retryJob = (id: string) => post<Job>(`/${id}/retry`, {}, withKey());
-export const stopJob = (id: string) => post<Job>(`/${id}/stop`);
+export const stopJob = (id: string) => request<Job>(`/${id}/stop`, { method: "POST" }, { repeat: true });
 
 export const MAX_UPLOAD = 200 * 1024 * 1024;
 export const TOO_BIG = "That video is over 200 MB. Try a shorter one.";
@@ -127,10 +139,10 @@ export async function createJob(prompt: string, video: File | null) {
   const form = new FormData();
   form.append("prompt", prompt);
   if (video) form.append("video", video);
-  if (!BUILDER) return request<Job>("", { method: "POST", headers: withKey(), body: form });
+  if (!BUILDER) return request<Job>("", { method: "POST", headers: withKey(), body: form }, { patience: Infinity });
   await wake();
-  const { ticket } = await send<{ ticket: string }>("/api/tickets", { method: "POST", body: "{}" });
-  return send<Job>(`${BUILDER}/api/jobs`, { method: "POST", headers: withKey({ "X-Ticket": ticket }), body: form });
+  const { ticket } = await send<{ ticket: string }>("/api/tickets", { method: "POST", body: "{}" }, { repeat: true });
+  return send<Job>(`${BUILDER}/api/jobs`, { method: "POST", headers: withKey({ "X-Ticket": ticket }), body: form }, { patience: Infinity });
 }
 
 export async function checkKey(key: string) {
@@ -199,8 +211,8 @@ export function useJob(id: string) {
       return true;
     } catch (problem) {
       const { status, message } = problem as RequestError;
-      // Another tab changed this build, so show what it is now along with the message.
-      if (status === 409 || status === 404) await load();
+      // Another tab changed this build, or the reply got lost, so show what it is now along with the message.
+      if ([0, 404, 409].includes(status)) await load();
       setError(message);
       return false;
     }

@@ -1,4 +1,4 @@
-# v0dev, in detail
+# V1, in detail
 
 The [front page](../README.md) shows what it does and how to start it. This file covers how it works, its limits, safety and hosting.
 
@@ -34,37 +34,49 @@ If a Gemini model is busy, the next one is tried. The list is in `src/vision/gem
 - **Uploads** must be real video files up to 200 MB. Each person can run 3 builds at once.
 - **Stopping** a build works at once, and an interrupted build can be continued from its best version.
 
-### Serving other people
+### Putting it online
 
-The web app and the builder can run in two places. **The web app fits Vercel.** The builder doesn't: a build takes up to 10 minutes, uses a real browser and ffmpeg, and saves files, so it needs a small server that stays on.
+The web app runs on Vercel. The builder can't be an ordinary Vercel function, because a build takes up to 10 minutes, uses a real browser and ffmpeg, and saves files. It runs next to it in a [Vercel Sandbox](https://vercel.com/docs/sandbox), a small machine that sleeps when nobody uses it.
 
-**1. The builder, on Railway** (or any host that runs a Dockerfile)
+**This fits Vercel's free Hobby plan**, which is for personal, non-commercial use. When the month's free hours run out, building pauses and nothing is charged.
 
-1. Make a new project from this repository and set its root directory to `v0dev`. `railway.json` does the rest.
-2. Add a volume mounted at `/data`, or saved builds disappear with every update.
-3. Make a secret with `openssl rand -hex 32` and set two variables:
+From `v0dev-frontend`, with the [Vercel CLI](https://vercel.com/docs/cli) signed in:
+
+```bash
+npm install
+vercel link
+vercel env pull .env.sandbox
+node --env-file=.env.sandbox scripts/deploy-builder.mjs https://your-app.vercel.app
+```
+
+The last command installs the builder and prints two settings. Add them to the Vercel project for Production, along with a secret from `openssl rand -hex 32`:
 
 | Variable | Value |
 |---|---|
-| `APP_ORIGIN` | The web app's address, such as `https://your-app.vercel.app` |
+| `BUILDER_URL` | Printed by the script |
+| `BUILDER_SANDBOX` | Printed by the script |
 | `BUILDER_SECRET` | The secret |
 
-4. Give the service a public address. `https://that-address/health` should answer `{"ok":true}`.
+Then run `vercel deploy --prod` and delete `.env.sandbox` and `.env.local`. After changing the web app, deploy again. After changing the builder's Python code, run the script again. Saved builds are kept.
 
-**2. The web app, on Vercel**
+What to expect there:
 
-1. Import this repository and set the root directory to `v0dev/v0dev-frontend`.
-2. Set `BUILDER_URL` to the builder's address and `BUILDER_SECRET` to the same secret, then deploy again.
+- The builder sleeps after 3 minutes without visitors and takes a few seconds to wake.
+- Vercel stops it after 45 minutes in a row. It restarts itself between builds, but a build that is cut off has to be continued with one click.
+- Builds are deleted after 7 days, or sooner if they fill 6 GB.
+- The machine can only reach Gemini and the web app.
 
-Without those two, the site still opens and shows the example, but nobody can build.
+Without those settings the site still opens and shows the example, but nobody can build.
 
-The builder refuses anyone who doesn't come through the web app with the secret. Recordings are the one exception: they go straight from the browser to the builder with a one-use ticket, because Vercel limits request sizes and times.
+The builder refuses anyone who doesn't come through the web app with the secret. Recordings are the one exception: they go straight from the browser to the builder with a one-use ticket, because Vercel limits request sizes.
+
+**Or an always-on builder, on any host that runs a Dockerfile.** This usually costs money. Use `v0dev` as the root directory (`railway.json` sets up Railway), mount a volume at `/data`, and set `APP_ORIGIN` to the web app's address and `BUILDER_SECRET` to the same secret. On Vercel, set `BUILDER_URL` to the builder's address and leave out `BUILDER_SANDBOX`.
 
 **Or everything on one server:** copy `Caddyfile.example` to `Caddyfile`, put in your address, run [Caddy](https://caddyserver.com) with it, then start `APP_ORIGIN=https://your-site ./scripts/dev.sh --production`.
 
-Each browser gets a private cookie and only sees its own builds. There are no logins, so clearing cookies loses access to old builds. **Builds are deleted after 30 days in this mode**, so the disk can't fill up.
+Each browser gets a private cookie and only sees its own builds. There are no logins, so clearing cookies loses access to old builds. **On a server, builds are deleted after 30 days** unless `KEEP_DAYS` says otherwise, so the disk can't fill up.
 
-In the Docker image, Chromium's own sandbox is off because most hosts block it. The container, a user without root, and pages without scripts or network access protect the server instead.
+Chromium's own sandbox is on in the Vercel setup. In the Docker image it is off because most hosts block it. The container, a user without root, and pages without scripts or network access protect the server instead.
 
 Limits per visitor are in `src/server/limits.py` and `src/server/jobs.py`. They stop one person or a small flood. A large attack from many machines needs a service such as Cloudflare in front.
 

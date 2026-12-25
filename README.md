@@ -1,12 +1,12 @@
-# v0dev
+# V1
 
 **Show it a website you like, and it builds one.** Turn a screen recording or a sentence into a finished web page.
 
-**[Open the site](https://v0dev-pi.vercel.app)** · [See an example rebuild](https://v0dev-pi.vercel.app/example)
+**[Open the site](https://v1-sites.vercel.app)** · [See an example rebuild](https://v1-sites.vercel.app/example)
 
-[![Checks](https://github.com/MAI-AMAN/v0dev/actions/workflows/checks.yml/badge.svg)](https://github.com/MAI-AMAN/v0dev/actions/workflows/checks.yml)
+[![Checks](https://github.com/MAI-AMAN/V1/actions/workflows/checks.yml/badge.svg)](https://github.com/MAI-AMAN/V1/actions/workflows/checks.yml)
 
-![v0dev building a pottery studio's website from one sentence](docs/building.gif)
+![V1 building a pottery studio's website from one sentence](docs/building.gif)
 
 <sub>A saved result replayed at higher speed. A real first version takes a few minutes.</sub>
 
@@ -29,8 +29,8 @@ A public template, rebuilt from a screen recording. The original is on the left 
 You need Node 20.9+, Python 3.12+ and ffmpeg. On a Mac: `brew install node python ffmpeg`.
 
 ```bash
-git clone https://github.com/MAI-AMAN/v0dev.git
-cd v0dev/v0dev
+git clone https://github.com/MAI-AMAN/V1.git
+cd V1/v0dev
 ./scripts/dev.sh
 ```
 
@@ -64,7 +64,7 @@ Generated pages run without scripts, forms or outside requests. Keys are never s
 ## More
 
 - [How it works, limits and safety in detail](v0dev/README.md)
-- [Putting it online with Vercel and Railway](v0dev/README.md#serving-other-people)
+- [Putting it online for free](v0dev/README.md#putting-it-online)
 
 Only rebuild sites you have the right to copy.
 
