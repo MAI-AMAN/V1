@@ -70,9 +70,7 @@ Only rebuild sites you have the right to copy.
 
 ## Credits
 
-MIT licensed. Based on [v0dev_Final](https://github.com/AntarikshRanjan/v0dev_Final), whose original code is under Manya Michelle's MIT licence. Its first interface sketch is kept in `v0dev-ui`. The example rebuilds the [Start Bootstrap Landing Page](https://github.com/StartBootstrap/startbootstrap-landing-page), also MIT licensed.
-
-## Credits
+MIT licensed, apart from the React Bits components below. Based on [v0dev_Final](https://github.com/AntarikshRanjan/v0dev_Final), whose original code is under Manya Michelle's MIT licence. Its first interface sketch is kept in `v0dev-ui`. The example rebuilds the [Start Bootstrap Landing Page](https://github.com/StartBootstrap/startbootstrap-landing-page), also MIT licensed.
 
 - The home page backdrop is [Cerulean](https://backdrops.fun/cerulean) by Palak Sharma, from backdrops.fun (MIT).
 - Spotlight Card, Shiny Text and Lattice Loader come from [React Bits](https://reactbits.dev) by David Haz (MIT with the Commons Clause, so they can't be sold or shared on their own).
