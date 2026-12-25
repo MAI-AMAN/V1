@@ -1,0 +1,56 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  builder:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: v0dev
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the Docker image
+        run: docker build -t builder .
+      - name: Run the tests inside it
+        run: docker run --rm -v "$PWD/tests:/app/tests:ro" --user app -e HOME=/home/app builder python -m unittest discover tests
+      - name: Start it as a host would
+        run: |
+          mkdir data-test && sudo chown root data-test
+          docker run -d --name app -p 8787:8787 -v "$PWD/data-test:/data" -e APP_ORIGIN=https://example.com -e BUILDER_SECRET=0123456789012345678901234567890123456789 builder
+          for i in $(seq 30); do curl -sf localhost:8787/health && break; sleep 1; done
+          curl -sf localhost:8787/health || { docker logs app; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8787/api/jobs)" = 403
+          curl -sf -H "X-Builder-Secret: 0123456789012345678901234567890123456789" localhost:8787/api/jobs
+          test "$(docker exec app stat -c %U /data/jobs)" = app
+      - name: Refuse to run open to everyone
+        run: "! docker run --rm builder"
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: v0dev/v0dev-frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: v0dev/v0dev-frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npm audit --audit-level=high
