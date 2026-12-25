@@ -1,6 +1,7 @@
 """Render generated HTML to a full-page image, with scripts and network off."""
 import io
 import os
+from typing import Optional
 
 from PIL import Image
 from playwright.sync_api import sync_playwright
@@ -15,11 +16,16 @@ MEASURE = """() => ({
     const box = e.getBoundingClientRect();
     return [parseInt(e.dataset.part) || 0, Math.round(box.top + scrollY), Math.round(box.bottom + scrollY)];
   }),
+  pictures: [...document.querySelectorAll('img[data-picture]')].slice(0, 100).map(e => {
+    const box = e.getBoundingClientRect();
+    return [e.dataset.picture, Math.round(box.left), Math.round(box.top + scrollY), Math.round(box.right), Math.round(box.bottom + scrollY)];
+  }),
 })"""
 
 
-def render_page(html: str, width: int = 1280, height: int = 720) -> tuple[Image.Image, dict[int, tuple[int, int]]]:
-    """The page as an image, and where each numbered part starts and ends."""
+def render_page(html: str, width: int = 1280, height: int = 720,
+                spots: Optional[dict[str, tuple]] = None) -> tuple[Image.Image, dict[int, tuple[int, int]]]:
+    """The page as an image, and where each numbered part starts and ends. `spots` is filled with the pictures' boxes."""
     with sync_playwright() as p:
         browser = p.chromium.launch(chromium_sandbox=SANDBOX, timeout=TIMEOUT_MS)
         try:
@@ -39,6 +45,8 @@ def render_page(html: str, width: int = 1280, height: int = 720) -> tuple[Image.
                                   clip={"x": 0, "y": 0, "width": width, "height": full})
         finally:
             browser.close()
+    if spots is not None:
+        spots.update({name: tuple(box) for name, *box in reversed(size["pictures"])})
     parts = {n: (top, min(bottom, full)) for n, top, bottom in size["parts"] if n and 0 <= top < min(bottom, full)}
     return Image.open(io.BytesIO(png)).convert("RGB"), parts
 

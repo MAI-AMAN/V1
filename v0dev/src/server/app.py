@@ -28,7 +28,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from src.rebuild.parts import show_pictures
+from src.rebuild.parts import ready
 from src.server.errors import JobError
 from src.server.jobs import LOCAL_OWNER, JobStore
 from src.server.limits import RateLimit, Slots
@@ -53,7 +53,7 @@ COOKIE = "__Host-v0dev"
 KEY_PATTERN = re.compile(r"[A-Za-z0-9._-]{20,200}")
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 # Generated pages are untrusted: no scripts, no forms, and nothing loaded from elsewhere.
-PAGE_POLICY = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'")
+PAGE_POLICY = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'")
 PAGE_HEADERS = {"Content-Security-Policy": f"sandbox allow-popups; {PAGE_POLICY}; frame-ancestors 'self'"}
 DOWNLOAD_POLICY = PAGE_POLICY.replace("img-src data:", "img-src 'self' data: file:")
 
@@ -333,7 +333,7 @@ def create_app(store: JobStore, site: str = "", client: Callable[[str], GeminiCl
     def download(job_id: str, version: Optional[int] = None):
         html, pictures = store.html(job_id, version), store.pictures(job_id)
         name = re.sub(r"[^a-z0-9]+", "-", store.get(job_id)["title"].lower()).strip("-") or "website"
-        page = protected(show_pictures(html, pictures, folder="images"))
+        page = protected(ready(html, pictures, folder="images"))
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr(f"{name}/index.html", page)

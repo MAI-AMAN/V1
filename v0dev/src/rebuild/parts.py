@@ -9,11 +9,17 @@ import math
 import re
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
+from typing import Optional
 
 import numpy as np
 from PIL import Image
 
+from src.rebuild.fonts import add_fonts
+from src.rebuild.reference import Fixed
+
 MIN_PART = 60
+# Taller parts are split, so a repair rewrites a little and not the whole page.
+MAX_PART = 1300
 MAX_PARTS = 16
 MAX_PICTURES = 24
 MIN_PICTURE = 28
@@ -21,6 +27,15 @@ MIN_PICTURE = 28
 MAX_BUILT_IN = 60_000_000
 MARKER = re.compile(r"<!--\s{0,9}(/?)part (\d{1,3})\s{0,9}-->")
 PICTURE_USE = re.compile(r"""(\bsrc\s*=\s*["']?|url\(\s*["']?)(picture-\d+)(?:\.\w+)?(?=["')\s>])""", re.I)
+
+PICTURE_TAG = re.compile(r"""(?<=\s)src\s?=\s?["']?(picture-\d+)(?=["'\s>])""", re.I)
+
+WIDE_LIMIT = re.compile(r"(@media[^{}]{0,200}?max-width\s{0,9}:\s{0,9})(\d{4})(?:\.\d{1,4})?px", re.I)
+
+
+def keep_desktop(html: str) -> str:
+    """Phone styles with a limit as wide as the desktop page would replace its layout, so they start lower."""
+    return WIDE_LIMIT.sub(lambda m: f"{m[1]}900px" if 1000 <= int(m[2]) <= 1440 else m[0], html)
 
 
 @dataclass
@@ -34,6 +49,9 @@ class Picture:
 class Layout:
     parts: list[tuple[int, int, str]] = field(default_factory=list)  # top, bottom, name
     pictures: list[Picture] = field(default_factory=list)
+    title: str = ""
+    fixed: Fixed = field(default_factory=Fixed)
+    colours: list[str] = field(default_factory=list)  # Each part's background, from top to bottom.
 
 
 # ── Reading the recording ─────────────────────────────────────────────
@@ -82,8 +100,58 @@ def _overlap(a: tuple, b: tuple) -> float:
     return width * height / smaller if width > 0 and height > 0 else 0.0
 
 
-def read_layout(raw, page: Image.Image) -> Layout:
+def _split_tall(tops: list[tuple[int, str]], page: Image.Image, lines: np.ndarray, pictures: list[Picture],
+                floor: int) -> list[tuple[int, str]]:
+    """Cut very tall parts at their calmest rows, where no text or picture is."""
+    calm = np.convolve(lines, np.ones(17), "same")
+    for p in pictures:
+        calm[max(0, p.box[1] - 4):p.box[3] + 4] = np.inf
+    result = []
+    for (top, name), end in zip(tops, [at for at, _ in tops[1:]] + [page.height]):
+        result.append((top, name))
+        while end - top > MAX_PART and len(result) < MAX_PARTS:
+            # Near the middle, so no thin slice is left over.
+            low, high = max(top + (end - top) // 3, floor), min(top + MAX_PART, end - (end - top) // 4)
+            if high <= low or not np.isfinite(calm[low:high].min()):
+                break
+            top = low + int(calm[low:high].argmin())
+            result.append((top, f"{name}, continued"))
+    return result[:MAX_PARTS]
+
+
+def _backgrounds(page: Image.Image, spans: list[tuple[int, int, str]], pictures: list[Picture], fixed: Fixed) -> list[str]:
+    """The most common colour near the top, middle and bottom of each part, without its pictures. "" if there is none."""
+    pixels = np.asarray(page)
+    free = np.ones(pixels.shape[:2], bool)
+    free[:, :fixed.left] = free[:, page.width - fixed.right:] = False
+    for p in pictures:
+        free[p.box[1]:p.box[3], p.box[0]:p.box[2]] = False
+    result = []
+    for top, bottom, _ in spans:
+        top = min(top + (fixed.header if top == 0 else 0), bottom - 1)
+        colours: list[np.ndarray] = []
+        for share in (0.1, 0.5, 0.9):
+            at = top + int((bottom - top) * share)
+            rows = slice(max(top, at - 10), at + 10)
+            found = pixels[rows][free[rows]]
+            if len(found) < 1000:
+                continue
+            groups = (found // 16).astype(np.int32) @ (256, 16, 1)
+            common = groups == np.bincount(groups).argmax()
+            if common.mean() > 0.3:
+                colours.append(np.median(found[common], axis=0))
+        # Nearly the same colour everywhere is one colour, not a gradient.
+        if colours and max(np.abs(c - colours[0]).max() for c in colours) < 10:
+            colours = colours[:1]
+        result.append(" to ".join("#%02x%02x%02x" % tuple(int(v) for v in c) for c in colours))
+    return result
+
+
+def read_layout(raw, page: Image.Image, fixed: Optional[Fixed] = None) -> Layout:
     """Turn the model's rough positions into checked pixel positions."""
+    fixed = fixed or Fixed()
+    # The first part holds everything that stays on screen, so it is at least that tall.
+    floor = fixed.height if fixed.left or fixed.right else 0
     raw = raw if isinstance(raw, dict) else {}
     views = windows(page)
     gray = np.asarray(page.convert("L"), np.float32)
@@ -133,22 +201,38 @@ def read_layout(raw, page: Image.Image) -> Layout:
         inside = any(p.box[1] + 4 < at < p.box[3] - 4 for p in pictures)
         if at < MIN_PART and len(tops) == 1:
             tops[0] = (0, name or "Top")
-        elif at - tops[-1][0] >= MIN_PART and page.height - at >= MIN_PART and not inside and len(tops) < MAX_PARTS:
+        elif at >= floor and at - tops[-1][0] >= MIN_PART and page.height - at >= MIN_PART and not inside and len(tops) < MAX_PARTS:
             tops.append((at, name or "Section"))
+    tops = _split_tall(tops, page, lines, pictures, floor)
     ends = [at for at, _ in tops[1:]] + [page.height]
-    return Layout([(at, end, name) for (at, name), end in zip(tops, ends)], pictures)
+    found_parts = [(at, end, name) for (at, name), end in zip(tops, ends)]
+    return Layout(found_parts, pictures, _text(raw.get("title"), 60), fixed,
+                  _backgrounds(page, found_parts, pictures, fixed))
 
 
 def describe(layout: Layout) -> str:
     """The measured plan given to the model."""
     lines = []
+    fixed = layout.fixed
+    if fixed.header >= 24:
+        lines.append(f"The top bar, {fixed.header}px tall, stays on screen while scrolling. Put it in part 1 with "
+                     "position:fixed; top:0; left:0; right:0 and a z-index of 30, and start the rest of part 1 below it.")
+    for side, width in (("left", fixed.left), ("right", fixed.right)):
+        if width:
+            lines.append(f"The {side} column, {width}px wide and {fixed.height}px tall, stays on screen while scrolling. "
+                         f"Put it in part 1 with position:fixed; top:0; {side}:0 and a z-index of 20. That space is already "
+                         f"kept free beside every part, part 1 too, so never add room for it yourself. "
+                         "On phones, hide this column.")
+    if fixed.left or fixed.right:
+        lines.append(f"So every part is {1280 - fixed.left - fixed.right}px wide, not 1280px.")
     for number, (top, bottom, name) in enumerate(layout.parts, 1):
-        lines.append(f"Part {number}: {name}. {top}px to {bottom}px, so {bottom - top}px tall.")
+        colour = f" Measured background: {layout.colours[number - 1]}." if "".join(layout.colours[number - 1:number]) else ""
+        lines.append(f"Part {number}: {name}. {top}px to {bottom}px, so {bottom - top}px tall.{colour}")
         for p in layout.pictures:
             if top <= (p.box[1] + p.box[3]) / 2 < bottom:
                 left, up, right, down = p.box
                 lines.append(f"  {p.name}: {p.what or 'picture'}. {right - left}x{down - up}px, "
-                             f"{left}px from the left of the page, {up - top}px below the top of this part.")
+                             f"{left - fixed.left}px from the left of this part, {up - top}px below the top of this part.")
     return "\n".join(lines)
 
 
@@ -179,6 +263,16 @@ def show_pictures(html: str, pictures: dict[str, bytes], folder: str = "") -> st
             return match[0]
         return f"{match[1]}data:image/jpeg;base64,{base64.b64encode(data).decode()}"
     return PICTURE_USE.sub(place, html)
+
+
+def tag_pictures(html: str) -> str:
+    """Give each picture its name as an attribute, so its place can still be measured once the file is built in."""
+    return PICTURE_TAG.sub(r'data-picture="\1" \g<0>', html)
+
+
+def ready(html: str, pictures: dict[str, bytes], folder: str = "") -> str:
+    """The page with its pictures and fonts, ready to be shown."""
+    return add_fonts(show_pictures(html, pictures, folder))
 
 
 # ── Parts in generated pages ──────────────────────────────────────────
@@ -250,8 +344,18 @@ def heights_style(layout: Layout) -> str:
     """Gives every part its measured height on wide screens, so one mistake can't shift the rest."""
     rules = "".join(f'[data-part="{n}"]{{min-height:{bottom - top}px}}'
                     for n, (top, bottom, _) in enumerate(layout.parts, 1))
-    return ("<style id=\"part-heights\">body{margin:0}[data-part]{box-sizing:border-box;display:flow-root;margin:0}"
-            f"@media(min-width:1000px){{{rules}}}</style>")
+    fixed = layout.fixed
+    # Room for columns that stay on screen. Things placed inside a part then line up by themselves.
+    sides = (f"[data-part]{{margin:0 {fixed.right}px 0 {fixed.left}px!important;width:auto!important;max-width:none!important}}"
+             if fixed.left or fixed.right else "")
+    # :where() gives way to the page's own styles, so a part laid out with flex or grid stays that way.
+    # Parts stack from edge to edge. A wrapper with its own margin or grid would shift all of them.
+    return ("<style id=\"part-heights\">:has([data-part]){display:block!important;margin:0!important;padding:0!important;"
+            "width:auto!important;max-width:none!important}:where([data-part]){display:flow-root;position:relative}"
+            "[data-part]{box-sizing:border-box;margin:0;"
+            # A part whose content doesn't fit grows, instead of spilling over the next one.
+            "height:auto!important;max-height:none!important}"
+            f"@media(min-width:1000px){{{rules}{sides}}}</style>")
 
 
 def set_heights(html: str, layout: Layout) -> str:

@@ -17,7 +17,7 @@ from PIL import Image
 
 from src.rebuild.live import LivePage
 from src.rebuild.loop import Version, build_prompt, change, continue_video, plan_prompt, rebuild_video
-from src.rebuild.parts import Layout, show_pictures
+from src.rebuild.parts import Layout, ready
 from src.server.errors import JobError
 from src.vision.gemini_client import GeminiClient, GeminiClientError, KeyRejected, LimitReached
 
@@ -153,7 +153,7 @@ class JobStore:
 
     def page(self, job_id: str, number: int) -> str:
         """The page with its pictures built in, ready to show."""
-        return show_pictures(self.html(job_id, number), self.pictures(job_id))
+        return ready(self.html(job_id, number), self.pictures(job_id))
 
     def busy(self) -> int:
         with self._lock:

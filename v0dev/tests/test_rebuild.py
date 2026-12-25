@@ -24,14 +24,15 @@ from google.genai import errors  # noqa: E402
 
 from src.rebuild import loop, parts  # noqa: E402
 from src.rebuild.live import LivePage  # noqa: E402
-from src.rebuild.reference import read_frames, stitch  # noqa: E402
+from src.rebuild.fonts import FONTS, add_fonts  # noqa: E402
+from src.rebuild.reference import Fixed, read_frames, stitch, stitch_page  # noqa: E402
 from src.rebuild.score import compare, section_edges  # noqa: E402
 from src.rebuild.render import render_page  # noqa: E402
 from src.server import jobs  # noqa: E402
 from src.server.app import COOKIE, create_app  # noqa: E402
 from src.server.jobs import JobError, JobStore, convert_video  # noqa: E402
 from src.vision.gemini_client import (GeminiClient, GeminiClientError, KeyRejected, LimitReached,  # noqa: E402
-                                      ModelsBusy)
+                                      ModelsBusy, OutOfTime)
 
 
 def sample_page(height=1500):
@@ -72,6 +73,36 @@ class StitchTest(unittest.TestCase):
             frame[400:420, 600:615] = 255
         # The last rows are only on screen briefly, so the pointer's path is checked above them.
         self.assertTrue(np.array_equal(np.asarray(stitch(lambda: frames))[460:1100], page[460:1100]))
+
+    def test_puts_the_screens_of_a_jump_below_each_other(self):
+        page = sample_page(3000)
+        page[:60] = np.random.default_rng(3).integers(0, 255, (6, 64, 3), np.uint8).repeat(10, axis=0).repeat(20, axis=1)
+        frames = [page[y:y + 720].copy() for y in (0,) * 4 + (1500,) * 4 + (1600, 1700, 1800, 1800)]
+        for frame in frames:
+            frame[:60] = page[:60]
+        result, fixed = stitch_page(lambda: frames)
+        self.assertEqual(fixed.header, 60)
+        self.assertTrue(np.array_equal(np.asarray(result), np.concatenate([page[:720], page[1560:2520]])))
+
+    def test_shows_a_fixed_side_column_once(self):
+        page = sample_page()
+        side = np.random.default_rng(5).integers(0, 255, (36, 12, 3), np.uint8).repeat(20, axis=0).repeat(20, axis=1)
+        frames = [page[y:y + 720].copy() for y in range(0, 781, 60)]
+        for frame in frames:
+            frame[:, :240] = side
+        result, fixed = stitch_page(lambda: frames)
+        result = np.asarray(result)
+        self.assertEqual((fixed.left, fixed.height), (240, 720))
+        self.assertTrue(np.array_equal(result[:720, :240], side))
+        self.assertTrue((result[720:, :240] == result[720, :240]).all())
+        self.assertTrue(np.array_equal(result[120:, 240:], page[120:, 240:]))
+
+    def test_waits_for_pictures_that_load_late(self):
+        page = sample_page()
+        empty = page.copy()
+        empty[320:640, 320:960] = 240
+        frames = [empty[:720]] * 40 + [page[:720]] * 30
+        self.assertTrue(np.array_equal(np.asarray(stitch(lambda: frames))[320:640], page[320:640]))
 
     def test_keeps_the_height_when_nothing_really_scrolls(self):
         page, other = sample_page(), np.random.default_rng(9).integers(0, 255, (720, 1280, 3), np.uint8)
@@ -163,9 +194,9 @@ class ClientTest(unittest.TestCase):
             with self.assertRaises(LimitReached):
                 self.client(lambda **_: (_ for _ in ()).throw(failure(429))).generate("hi")
             with self.assertRaises(ModelsBusy):
-                self.client([failure(429), *[failure(503)] * 15]).generate("hi")
+                self.client([failure(429), *[failure(503)] * 20]).generate("hi")
             waits = []
-            patient = self.client([*[failure(503)] * 9, mock.Mock(text="done")])
+            patient = self.client([*[failure(503)] * 11, mock.Mock(text="done")])
             patient.on_wait = waits.append
             self.assertEqual(patient.generate("hi"), "done")
             self.assertEqual(waits, [True, False, True, False])
@@ -214,8 +245,40 @@ class ClientTest(unittest.TestCase):
         client = self.client([mock.Mock(text="done")])
         client.generate("hi", quick=True)
         call = client._api.models.generate_content.call_args.kwargs
-        self.assertEqual((call["model"], call["config"].http_options.timeout), (client.QUICK_MODELS[0], 75_000))
+        self.assertEqual((call["model"], call["config"].http_options.timeout), (client.QUICK_MODELS[0], client.QUICK_SECONDS * 1000))
         self.assertEqual((client.last_model, client.model_name, GeminiClient._recent), (None, client.DEFAULT_MODEL, {}))
+
+    def test_the_lite_model_is_only_a_last_resort(self):
+        def failure(message, code=429):
+            return errors.APIError(code, {"error": {"message": message}})
+        used_up = self.client([*[failure("PerDay")] * len(GeminiClient.FALLBACK_MODELS), mock.Mock(text="done")])
+        self.assertEqual(used_up.generate("hi"), "done")
+        self.assertEqual((used_up.last_model, used_up.model_name), (used_up.LAST_RESORT, used_up.DEFAULT_MODEL))
+        # A limit per minute passes by itself, so it waits for a better model first.
+        with mock.patch("src.vision.gemini_client.time.sleep"):
+            waiting = self.client([*[failure("PerMinute")] * len(GeminiClient.FALLBACK_MODELS), mock.Mock(text="done")])
+            self.assertEqual(waiting.generate("hi"), "done")
+        self.assertEqual(waiting.last_model, waiting.DEFAULT_MODEL)
+
+    def test_one_busy_model_does_not_hold_up_a_used_up_key(self):
+        def failure(message, code=429):
+            return errors.APIError(code, {"error": {"message": message}})
+        others = len(GeminiClient.FALLBACK_MODELS) - 1
+        client = self.client([failure("busy", 503), *[failure("PerDay")] * others, failure("busy", 503),
+                              mock.Mock(text="done")])
+        client.on_wait = mock.Mock()
+        with mock.patch("src.vision.gemini_client.time.sleep"):
+            self.assertEqual(client.generate("hi"), "done")
+        asked = [c.kwargs["model"] for c in client._api.models.generate_content.call_args_list]
+        self.assertEqual(asked, [*client.FALLBACK_MODELS, client.DEFAULT_MODEL, client.LAST_RESORT])
+        self.assertEqual(client.on_wait.call_count, 2)  # One wait, started and ended.
+
+    def test_stops_asking_when_the_time_is_up(self):
+        client = self.client([mock.Mock(text="done")])
+        with self.assertRaises(OutOfTime):
+            client.generate("hi", until=time.monotonic() + 5)
+        client.generate("hi", until=time.monotonic() + 60)
+        self.assertLessEqual(client._api.models.generate_content.call_args.kwargs["config"].http_options.timeout, 60_000)
 
     def test_one_persons_model_does_not_affect_another(self):
         self.test_moves_to_next_model_when_busy()
@@ -266,6 +329,51 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual([p[:2] for p in layout.parts], [(0, 600), (600, 1600)])
         self.assertEqual([p.box for p in layout.pictures], [(200, 100, 800, 300)])
         self.assertNotIn("<", layout.pictures[0].what)
+
+    def test_tall_parts_are_split_where_nothing_is_cut(self):
+        pixels = np.full((3000, 1280, 3), 250, np.uint8)
+        for top in range(0, 3000, 300):
+            pixels[top + 40:top + 260, 100:1100] = np.random.default_rng(top).integers(0, 200, (220, 1000, 3), np.uint8)
+        layout = parts.read_layout({}, Image.fromarray(pixels))
+        self.assertGreater(len(layout.parts), 2)
+        self.assertEqual([p[1] for p in layout.parts[:-1]], [p[0] for p in layout.parts[1:]])
+        for top, bottom, _ in layout.parts:
+            self.assertLessEqual(bottom - top, parts.MAX_PART)
+            self.assertTrue(top % 300 <= 40 or top % 300 >= 260, top)
+        beside = parts.read_layout({"sections": [{"image": 1, "top": t, "name": "x"} for t in (0, 300, 900)]},
+                                   Image.fromarray(pixels), Fixed(left=200, height=700))
+        self.assertGreaterEqual(beside.parts[0][1], 700)
+
+    def test_measures_backgrounds_without_the_pictures(self):
+        pixels = np.full((600, 1280, 3), (255, 255, 255), np.uint8)
+        pixels[:, 640:] = (200, 180, 40)
+        page, spans = Image.fromarray(pixels), [(0, 600, "a")]
+        picture = [parts.Picture("picture-1", (640, 0, 1280, 600), "")]
+        self.assertEqual(parts._backgrounds(page, spans, picture, Fixed()), ["#ffffff"])
+        self.assertEqual(parts._backgrounds(page, spans, [parts.Picture("p", (0, 0, 1280, 600), "")], Fixed()), [""])
+
+    def test_the_apps_styles_never_undo_the_pages_layout(self):
+        layout = parts.Layout([(0, 300, "a"), (300, 600, "b")], fixed=Fixed(left=200, height=300))
+        html = parts.keep_desktop(
+            '<!doctype html><html><head><style>.row{display:flex;height:100px}.row div{width:200px;height:200px}'
+            '@media (max-width: 1280px){.row{display:block}}</style></head><body style="padding:40px">'
+            '<div style="margin-left:200px"><!--part 1--><section class="row" data-part="1"><div>a</div>'
+            '<div style="background:red">b</div></section><!--/part 1--><!--part 2--><section data-part="2">c</section>'
+            '<!--/part 2--></div></body></html>')
+        self.assertIn("(max-width: 900px)", html)
+        self.assertIn("max-width: 760px", parts.keep_desktop("@media (max-width: 760px){}"))
+        image, boxes = render_page(parts.set_heights(html, layout))
+        self.assertEqual(boxes, {1: (0, 300), 2: (300, 600)})
+        self.assertEqual((image.getpixel((410, 150)), image.getpixel((390, 150))), ((255, 0, 0), (255, 255, 255)))
+
+    def test_builds_in_only_the_fonts_a_page_names(self):
+        page = page_html('<p style="font-family:\'Lato\',sans-serif">hi</p>')
+        shown = add_fonts(page)
+        self.assertEqual(shown.count("@font-face"), 2)
+        self.assertNotIn("Poppins", shown)
+        self.assertEqual(add_fonts(page_html("plain")), page_html("plain"))
+        for name in FONTS:
+            self.assertIn("@font-face", add_fonts(page_html(name)), name)
 
     def test_survives_nonsense(self):
         for raw in (None, [], {"sections": "x", "pictures": [None, 3, {"image": 9}, {"image": 1, "box": [1, 2]},
@@ -376,21 +484,21 @@ class LiveTest(unittest.TestCase):
 class LoopTest(unittest.TestCase):
     def test_continues_repairs_after_an_interruption(self):
         plans, saved = [], []
-        client = fake_client("{}", page_html("first"), ModelsBusy("busy"))
-        with mock.patch.object(loop, "build_reference", return_value=PAGE), mock.patch.object(loop, "GeminiClient"), \
+        client = fake_client("{}", "{}", page_html("first"), ModelsBusy("busy"))
+        with mock.patch.object(loop, "build_reference", return_value=(PAGE, Fixed())), mock.patch.object(loop, "GeminiClient"), \
                 mock.patch.object(loop, "describe_video", return_value={}):
             with self.assertRaises(ModelsBusy):
                 loop.rebuild_video(client, "v.mp4", lambda _: None, saved.append, lambda _: None, lambda _: None,
                                    save_plan=plans.append)
-        again = fake_client(page_html("second"), page_html("third"), page_html("fourth"))
+        again = fake_client(page_html("second"))
         loop.continue_video(again, json.loads(json.dumps(plans[-1])), saved[-1].html, PAGE, {}, 0,
                             lambda _: None, saved.append)
-        self.assertEqual([v.label for v in saved], ["First version", "Repair 1", "Repair 2", "Repair 3"])
+        self.assertEqual([v.label for v in saved], ["First version", "Repair 1"])
 
     def rebuild(self, reference, *replies, **options):
         client = fake_client(*replies)
         saved = []
-        with mock.patch.object(loop, "build_reference", return_value=reference), \
+        with mock.patch.object(loop, "build_reference", return_value=(reference, Fixed())), \
                 mock.patch.object(loop, "GeminiClient"), \
                 mock.patch.object(loop, "describe_video", side_effect=GeminiClientError("busy")):
             best = loop.rebuild_video(client, "v.mp4", lambda _: None, saved.append, lambda _: None, lambda _: None, **options)
@@ -402,24 +510,52 @@ class LoopTest(unittest.TestCase):
         first = in_parts(block("red"), block("black"), block("navy"))
         repair = ('<!--part 2--><section data-part="2">' + block("lime") + '</section><!--/part 2-->'
                   '<!--part 3--><section data-part="3">' + block("white") + '</section><!--/part 3-->')
-        best, saved, client = self.rebuild(reference, layout, first, repair, rounds=1)
+        best, saved, client = self.rebuild(reference, layout, first, repair, "nothing", rounds=1)
         self.assertEqual([v.label for v in saved], ["First version", "Repair 1"])
         self.assertGreater(best.score, saved[0].score)
         kept = parts.split_parts(best.html)
         self.assertIn("lime", kept[2])
         self.assertIn("navy", kept[3])
-        request = "".join(p for p in client.generate.call_args_list[2].args[0] if isinstance(p, str))
-        self.assertNotIn("Part 1, a. Original", request)
+        requests = ["".join(p for p in c.args[0] if isinstance(p, str)) for c in client.generate.call_args_list[2:]]
+        self.assertEqual(len(requests), 2)  # Two weak parts, repaired at the same time.
+        self.assertNotIn("Part 1, a. Original", "".join(requests))
+        self.assertTrue(all(c.kwargs["until"] for c in client.generate.call_args_list[2:]))
+
+    def test_repairs_end_on_time_with_the_best_version(self):
+        for late in (OutOfTime("late"), None):
+            with self.subTest(late=late), mock.patch.object(loop, "REPAIR_SECONDS", 150 if late else 0):
+                best, saved, _ = self.rebuild(PAGE, "{}", "{}", page_html("first"), late or page_html("second"), page_html("x"))
+                self.assertEqual(len(saved), 1 if late else 2)
+                self.assertIn(best.html, [v.html for v in saved])
+
+    def test_one_failed_request_does_not_lose_the_other(self):
+        def fail(error):
+            raise error
+        self.assertEqual(loop._all([lambda: "a", lambda: fail(ModelsBusy("busy"))]), ["a"])
+        for error in (KeyRejected("no"), InterruptedError()):
+            with self.assertRaises(type(error)):
+                loop._all([lambda: "a", lambda e=error: fail(e)])
+
+    def test_tells_the_model_how_far_off_a_picture_is(self):
+        layout = parts.Layout([(0, 400, "a")], [parts.Picture("picture-1", (300, 50, 500, 150), "x")], fixed=Fixed(left=200, height=300))
+        version = loop._draw(parts.set_heights(in_parts(
+            '<img src="picture-1" style="position:absolute;left:90px;top:50px;width:200px;height:100px">'), layout),
+            "x", None, {"picture-1": b"x"})
+        note = loop._misplaced(layout, 1, version)
+        self.assertIn("picture-1 is 200x100px at 90px from the left and 50px from the top. It must be 200x100px at 100px", note)
+        version.spots = {}
+        self.assertIn("picture-1 is missing", loop._misplaced(layout, 1, version))
 
     def test_repairs_the_whole_page_when_parts_are_missing(self):
-        best, saved, client = self.rebuild(PAGE, "not json", *map(page_html, ("first", "second", "third", "last")))
-        self.assertEqual(len(saved), 4)
+        best, saved, client = self.rebuild(PAGE, "not json", "[]", *map(page_html, ("first", "second")))
+        # The second page is no better, so there is no third.
+        self.assertEqual(len(saved), 2)
         self.assertIn(best.html, [v.html for v in saved])
 
     def test_a_failed_repair_keeps_finished_versions(self):
         saved = []
-        client = fake_client("{}", page_html("first"), ModelsBusy("busy"))
-        with mock.patch.object(loop, "build_reference", return_value=PAGE), mock.patch.object(loop, "GeminiClient"), \
+        client = fake_client("{}", "{}", page_html("first"), ModelsBusy("busy"))
+        with mock.patch.object(loop, "build_reference", return_value=(PAGE, Fixed())), mock.patch.object(loop, "GeminiClient"), \
                 mock.patch.object(loop, "describe_video", return_value={}), self.assertRaises(ModelsBusy):
             loop.rebuild_video(client, "v.mp4", lambda _: None, saved.append, lambda _: None, lambda _: None)
         self.assertEqual(len(saved), 1)

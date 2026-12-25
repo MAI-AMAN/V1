@@ -20,7 +20,10 @@ If a Gemini model is busy, the next one is tried. The list is in `src/vision/gem
 
 ## Limits
 
-- Gemini's free tier allowed 20 requests per model per day when this was written. One recording uses about six.
+- Gemini's free tier allowed 20 requests per model per day when this was written. One recording uses about three to seven: one or two on the light model that finds the sections, one to write the page, up to four repairs and one to describe the motion. When the main models are used up for the day, the light model takes over, with weaker results.
+- Repairs stop after two rounds or 150 seconds, whichever comes first, and earlier if they no longer help.
+- Pages use the closest of 14 bundled open fonts (licences in `src/rebuild/fonts/LICENSES.txt`), so text can look slightly different from the original.
+- Record slowly: let pictures load and scroll without big jumps. Whatever never appears in the recording can't be rebuilt.
 - One page at a time, with no login areas.
 - Pictures are cut from the recording, so they are only as sharp as the video. Pictures with page text on top of them are replaced by a gradient.
 - Pages use HTML and CSS only, so forms and menus that need JavaScript don't work.

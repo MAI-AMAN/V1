@@ -33,6 +33,7 @@ class Fixed:
     left: int = 0
     right: int = 0
     height: int = 0  # How tall the side columns are: one screen.
+    loose: tuple[int, int] = (0, 0)  # How much further the left and right columns could reach.
 
 
 @dataclass
@@ -202,11 +203,15 @@ def _fixed(stays: np.ndarray, moves: np.ndarray, rows: Optional[np.ndarray], ste
     kind = np.where(stays > 2 * moves + steps, 1, np.where(moves > stays, -1, 0))
     size = WIDTH // COLUMNS
 
-    def side(kinds: np.ndarray) -> int:
+    def side(kinds: np.ndarray) -> tuple[int, int]:
         page = np.flatnonzero(kinds == -1)
         still = np.flatnonzero(kinds[:page[0]] == 1) if len(page) else []
-        return (int(still[-1]) + 1) * size if len(still) and still[-1] < COLUMNS * 0.4 else 0
-    return Fixed(header if header < height * 0.4 else 0, side(kind), side(kind[::-1]), height)
+        if not len(still) or still[-1] >= COLUMNS * 0.4:
+            return 0, 0
+        end = int(still[-1]) + 1
+        return end * size, (int(page[0]) - end) * size
+    (left, left_loose), (right, right_loose) = side(kind), side(kind[::-1])
+    return Fixed(header if header < height * 0.4 else 0, left, right, height, (left_loose, right_loose))
 
 
 def scroll_positions(frames: Iterable[np.ndarray]) -> list[int]:
@@ -257,6 +262,7 @@ def stitch_page(read: Callable[[], Iterable[np.ndarray]]) -> tuple[Image.Image, 
             samples = np.zeros((SAMPLES, length, width, 3), np.uint8)
             counts = np.zeros(length, int)
             seen_at, seen_when = np.full(length, -10**9), np.full(length, -10**9)
+            changing = np.zeros(length, bool)  # The newest look differed from the one before.
         top = tops[number] if number < len(tops) else None
         if top is None:
             continue
@@ -264,8 +270,12 @@ def stitch_page(read: Callable[[], Iterable[np.ndarray]]) -> tuple[Image.Image, 
         covered = fixed.header if top in piece_tops else max(fixed.header, int(height * HEADER_SHARE))
         rows = np.arange(top + (covered if top else 0), min(top + height, length))
         moved = np.abs(top - seen_at[rows]) >= SAMPLE_MOVE
-        waited = (number - seen_when[rows] >= SAMPLE_WAIT) & (counts[rows] < SAMPLES)
+        waited = number - seen_when[rows] >= SAMPLE_WAIT
+        # On a still screen a few looks are enough, or a resting pointer would win. Something new is always worth a look.
+        full = np.flatnonzero(waited & ~moved & (counts[rows] >= SAMPLES) & ~changing[rows])
+        waited[full] = _differs(frame[rows[full] - top], samples[(counts[rows[full]] - 1) % SAMPLES, rows[full]])
         rows = rows[moved | waited]
+        changing[rows] = (counts[rows] > 0) & _differs(frame[rows - top], samples[(counts[rows] - 1) % SAMPLES, rows])
         samples[counts[rows] % SAMPLES, rows] = frame[rows - top]
         counts[rows] += 1
         seen_at[rows], seen_when[rows] = top, number
@@ -289,6 +299,11 @@ def stitch_page(read: Callable[[], Iterable[np.ndarray]]) -> tuple[Image.Image, 
     return Image.fromarray(page[counts > 0]), fixed
 
 
+def _differs(rows: np.ndarray, others: np.ndarray) -> np.ndarray:
+    """Which rows changed over more of their width than a mouse pointer covers."""
+    return (np.abs(rows[..., 1].astype(np.int16) - others[..., 1]) > 20).mean(axis=1) > 0.05
+
+
 def _loaded(usual: np.ndarray, before: np.ndarray, last: np.ndarray, size: int = 32) -> np.ndarray:
     """Prefer the newest look where something appeared and stayed, such as a picture that loaded late."""
     if len(usual) < size:
@@ -299,18 +314,20 @@ def _loaded(usual: np.ndarray, before: np.ndarray, last: np.ndarray, size: int =
     for y in range(0, len(usual), size):
         for x in range(0, usual.shape[1], size):
             tile = np.s_[y:y + size, x:x + size]
-            if changed[tile].mean() > 0.02 and settled[tile].mean() > 0.97 and c[tile].std() > a[tile].std():
+            new = changed[tile]
+            # Only what changed is compared, or the edge of an empty card would look more detailed than its picture.
+            if new.mean() > 0.02 and settled[tile].mean() > 0.97 and c[tile][new].std() > a[tile][new].std():
                 result[tile] = last[tile]
     return result
 
 
-def _border(frame: np.ndarray, edge: int, reach: int = 40) -> int:
+def _border(frame: np.ndarray, edge: int, loose: int) -> int:
     """Move a side column's rough edge to the line that runs down the screen beside it, if there is one."""
-    if not edge:
-        return 0
-    gray = frame[int(len(frame) * HEADER_SHARE):, edge - reach // 2:edge + reach].astype(np.int16).mean(axis=2)
+    if not edge or not loose:
+        return edge
+    gray = frame[int(len(frame) * HEADER_SHARE):, edge - 1:edge + min(loose, 40)].astype(np.int16).mean(axis=2)
     lines = np.flatnonzero((np.abs(np.diff(gray, axis=1)) > 4).mean(axis=0) > 0.8)
-    return edge - reach // 2 + int(lines[-1]) + 1 if len(lines) else edge
+    return edge + int(lines[-1]) if len(lines) else edge
 
 
 def _keep_sides(page: np.ndarray, fixed: Fixed, read: Callable, tops: list[Optional[int]]) -> None:
@@ -320,8 +337,8 @@ def _keep_sides(page: np.ndarray, fixed: Fixed, read: Callable, tops: list[Optio
     first = [n for n, top in enumerate(tops) if top == 0]
     wanted = first[len(first) // 2]
     frame = next(f for n, f in enumerate(read()) if n == wanted)
-    fixed.left = _border(frame, fixed.left)
-    fixed.right = _border(frame[:, ::-1], fixed.right)
+    fixed.left = _border(frame, fixed.left, fixed.loose[0])
+    fixed.right = _border(frame[:, ::-1], fixed.right, fixed.loose[1])
     for part in (np.s_[:, :fixed.left], np.s_[:, page.shape[1] - fixed.right:]):
         side = frame[part]
         if side.shape[1] and len(page) > len(side):

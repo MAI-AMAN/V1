@@ -1,13 +1,19 @@
 """Prompts for building, repairing and changing pages."""
+from src.rebuild.fonts import choices
+
+FONTS = """- Use one of these built-in fonts, whichever is closest, by naming it in font-family with a generic fallback: """ + choices() + """.
+  Never use @font-face or @import.
+"""
 
 RULES = """
 Rules:
 - Return one complete HTML document with all CSS in a <style> tag. No markdown fences, no commentary.
-- No JavaScript, no external files, fonts or images. Use system fonts close to the original.
+- No JavaScript, no external files, fonts or images.
 - Draw icons as simple inline SVG.
 - The page is viewed at 1280px wide and must also work well on phones, with no sideways scrolling.
+  Put phone styles in @media (max-width: 760px).
 - Animations must be CSS only, and everything must be visible once they finish.
-"""
+""" + FONTS
 
 DRAWN = """- Where a photo belongs, use a CSS gradient in fitting colours, at the right size.
 """
@@ -16,19 +22,22 @@ COPYING = """- The original comes from a screen recording. Leave out any mouse p
 - Copy text exactly as shown. Never add people, quotes, items or sections that are not in the images.
 - The pictures listed in the plan are real files. Use each one with <img src="picture-1" alt="..."> (or the matching
   number) at its listed size, with display:block and object-fit:cover. Never redraw them. Text inside a listed picture is
-  already part of it, so do not write it again. For a photo that is not listed, use a CSS gradient.
+  already part of it, so do not write it again. Badges on its corners (FREE, NEW, PRO)
+  are in the picture too: adding them again would show them twice. For a photo that is not listed, use a CSS gradient.
 """
 
 LOCATE = """These {count} images are overlapping views of one web page, in order from top to bottom.
 Reply with JSON only:
-{{"sections": [{{"image": 1, "top": 0, "name": "Header and hero"}}],
+{{"title": "a 2-4 word name for this site",
+ "sections": [{{"image": 1, "top": 0, "name": "Header and hero"}}],
  "pictures": [{{"image": 1, "box": [ymin, xmin, ymax, xmax], "what": "short description"}}]}}
 All positions are 0 to 1000 within that one image.
 sections: every main horizontal section of the page, from top to bottom, with the position where it starts.
-List each section once. Do not split a grid of cards or a footer into several sections.
-pictures: every photo, illustration, screenshot, avatar or cover image, with a tight box.
-Leave out icons, logos made of text, buttons and charts. Leave out any picture that has separate page text or
-buttons on top of it. Text that is part of the picture itself is fine."""
+List each section once. In a long grid of cards, list each row of cards as a section. Do not split a footer.
+pictures: every photo, illustration, screenshot, avatar, cover image and preview thumbnail, with a tight box.
+A preview that shows a small web page or app is one picture, including all the text inside it. A small badge on its
+corner is fine. Leave out icons, logos made of text, buttons, charts and empty placeholders. Leave out large background
+pictures that have the page's own headings or buttons on top of them."""
 
 GENERATE = """You are rebuilding a web page as HTML and CSS.
 The images show the original page from top to bottom at 1280px wide, cut into {count} slices.
@@ -55,6 +64,7 @@ Return only the repaired parts, each one complete, in exactly this form:
 - Use exactly one <section> for each part.
 - Each part must be exactly as tall as the original.
 - No JavaScript, external files or commentary. Keep it working on phones, with no sideways scrolling.
+- Keep the page's fonts. {fonts}
 {copying}
 Motion seen in the recording, to recreate with CSS where it belongs: {motion}
 

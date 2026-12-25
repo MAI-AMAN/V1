@@ -3,6 +3,7 @@ import re
 import secrets
 from typing import Optional
 
+from src.rebuild.fonts import fonts_style
 from src.rebuild.parts import MARKER, MAX_BUILT_IN, Layout, heights_style, show_pictures
 
 START = re.compile(r"<!doctype html", re.I)
@@ -52,7 +53,7 @@ class LivePage:
             self._body += len(piece)
         elif place := BODY.search(piece):
             self._body = len(piece) - place.start()
-            extra = heights_style(self.layout) if self.layout else FOLLOW
+            extra = fonts_style("".join(self.pieces) + piece) + (heights_style(self.layout) if self.layout else FOLLOW)
             piece = piece[:place.start()] + extra + piece[place.start():]
         piece_shown = show_pictures(piece, self.pictures if self._size < MAX_BUILT_IN else {})
         self._size += len(piece_shown)
