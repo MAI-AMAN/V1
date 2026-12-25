@@ -1,16 +1,23 @@
 "use client";
 
 import { KeyIcon, TrashIcon } from "@phosphor-icons/react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Composer } from "@/components/composer";
 import { useKey } from "@/components/key-dialog";
+import { LatticeLoader } from "@/components/react-bits/LatticeLoader";
+import ShinyText from "@/components/react-bits/ShinyText";
+import SpotlightCard from "@/components/react-bits/SpotlightCard";
 import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/spinner";
 import { createJob, deleteJob, imageUrl, isBusy, type JobSummary, listJobs, MAX_UPLOAD, TOO_BIG } from "@/lib/api";
 import { useRecorder } from "@/lib/use-recorder";
+import { cn } from "@/lib/utils";
+
+// Loaded after the page itself, which works the same without it.
+const Backdrop = dynamic(() => import("@/components/backdrop/cerulean"), { ssr: false });
 
 export default function HomePage() {
   const router = useRouter();
@@ -97,7 +104,7 @@ export default function HomePage() {
 
   return (
     <main
-      className="flex min-h-dvh flex-col px-6"
+      className="relative isolate flex min-h-dvh flex-col bg-background px-6"
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => {
         event.preventDefault();
@@ -107,6 +114,7 @@ export default function HomePage() {
         else attach(files[0]);
       }}
     >
+      <Backdrop paused={sending || recorder.recording} className={cn("fixed inset-0 -z-10", jobs?.length ? "data-[ready=true]:opacity-45" : "data-[ready=true]:opacity-85")} />
       <header className="flex h-14 items-center justify-between">
         <span className="text-[17px] font-semibold tracking-tight">V1</span>
         <Button variant="ghost" className="-mr-3" onClick={() => void askForKey()}>
@@ -117,7 +125,7 @@ export default function HomePage() {
 
       <section className="mx-auto w-full max-w-[680px] pt-[clamp(48px,15vh,150px)]">
         <h1 className="mb-7 text-center text-[32px] leading-tight font-medium tracking-[-0.025em] text-balance">
-          Show me a site you like
+          <ShinyText color="#f2f2f2" shineColor="#7db0ff" speed={1.6} trigger="view">Show me a site you like</ShinyText>
         </h1>
         <Composer
           value={prompt}
@@ -143,7 +151,7 @@ export default function HomePage() {
       {jobs?.length === 0 || offline ? <ExampleCard /> : null}
 
       {jobs && jobs.length > 0 ? (
-        <section aria-label="Your websites" className="mx-auto mt-20 grid w-full max-w-[1040px] grid-cols-1 gap-x-5 gap-y-7 pb-16 sm:grid-cols-2 lg:grid-cols-3">
+        <section aria-label="Your websites" className="mx-auto mt-20 grid w-full max-w-[1040px] grid-cols-1 gap-4 pb-16 sm:grid-cols-2 lg:grid-cols-3">
           {jobs.map((job) => (
             <JobCard key={job.id} job={job} onDelete={() => remove(job.id)} />
           ))}
@@ -153,23 +161,28 @@ export default function HomePage() {
   );
 }
 
+/** A soft light that follows the pointer over a card. */
+const LIGHT = { spotlightColor: "#8fbaff", intensity: 0.14, spotlightSize: 260, borderGlow: 0.45, proximity: 0 };
+
 /** A finished rebuild to look at, for anyone who hasn't made one yet. */
 function ExampleCard() {
   return (
-    <Link href="/example" className="group mx-auto mt-14 mb-16 block w-full max-w-[440px] rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      <span className="grid aspect-[16/10] grid-cols-2 gap-0.5 overflow-hidden rounded-2xl bg-background">
-        {["original", "rebuilt"].map((side) => (
-          <span key={side} className="overflow-hidden bg-panel">
-            {/* eslint-disable-next-line @next/next/no-img-element -- a fixed local picture */}
-            <img src={`/example/${side}.jpg`} alt="" className={`h-full w-[200%] max-w-none object-cover object-top transition-opacity group-hover:opacity-85 ${side === "rebuilt" ? "-translate-x-1/2" : ""}`} />
-          </span>
-        ))}
-      </span>
-      <span className="flex h-8 items-end justify-between gap-3 px-1">
-        <span className="font-medium">See a rebuilt page</span>
-        <span className="text-muted-foreground tabular-nums">90% match</span>
-      </span>
-    </Link>
+    <SpotlightCard {...LIGHT} className="mx-auto mt-14 mb-16 w-full max-w-[440px] rounded-[20px] p-1.5">
+      <Link href="/example" className="group block rounded-[14px] outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <span className="grid aspect-[16/10] grid-cols-2 gap-0.5 overflow-hidden rounded-[14px] bg-background">
+          {["original", "rebuilt"].map((side) => (
+            <span key={side} className="overflow-hidden bg-panel">
+              {/* eslint-disable-next-line @next/next/no-img-element -- a fixed local picture */}
+              <img src={`/example/${side}.jpg`} alt="" className={`h-full w-[200%] max-w-none object-cover object-top transition-opacity group-hover:opacity-85 ${side === "rebuilt" ? "-translate-x-1/2" : ""}`} />
+            </span>
+          ))}
+        </span>
+        <span className="flex h-9 items-center justify-between gap-3 px-2">
+          <span className="font-medium">See a rebuilt page</span>
+          <span className="text-muted-foreground tabular-nums">90% match</span>
+        </span>
+      </Link>
+    </SpotlightCard>
   );
 }
 
@@ -179,29 +192,31 @@ function JobCard({ job, onDelete }: { job: JobSummary; onDelete: () => void }) {
 
   return (
     <article className="group relative" onMouseLeave={() => setConfirming(false)}>
-      <Link href={`/build/${job.id}`} className="block rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <div className="grid aspect-[16/10] place-items-center overflow-hidden rounded-2xl bg-panel text-muted-foreground">
-          {job.current !== null ? (
-            // eslint-disable-next-line @next/next/no-img-element -- served by the local API
-            <img src={imageUrl(job.id, `v${job.current}`)} alt="" className="size-full object-cover object-top transition-opacity group-hover:opacity-85" />
-          ) : isBusy(job.status) ? (
-            <Spinner size={20} />
-          ) : (
-            status
-          )}
-        </div>
-        <div className="flex h-8 items-end justify-between gap-3 px-1">
-          <span className="truncate font-medium">{job.title}</span>
-          {status && job.current !== null ? <span className="shrink-0 text-muted-foreground">{status}</span> : null}
-        </div>
-      </Link>
+      <SpotlightCard {...LIGHT} className="rounded-[20px] p-1.5">
+        <Link href={`/build/${job.id}`} className="block rounded-[14px] outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <div className="grid aspect-[16/10] place-items-center overflow-hidden rounded-[14px] bg-background text-muted-foreground">
+            {job.current !== null ? (
+              // eslint-disable-next-line @next/next/no-img-element -- served by the local API
+              <img src={imageUrl(job.id, `v${job.current}`)} alt="" className="size-full object-cover object-top transition-opacity group-hover:opacity-85" />
+            ) : isBusy(job.status) ? (
+              <LatticeLoader cell={6} />
+            ) : (
+              status
+            )}
+          </div>
+          <div className="flex h-9 items-center justify-between gap-3 px-2">
+            <span className="truncate font-medium">{job.title}</span>
+            {status && job.current !== null ? <span className="shrink-0 text-muted-foreground">{status}</span> : null}
+          </div>
+        </Link>
+      </SpotlightCard>
       {isBusy(job.status) ? null : (
         <button
           type="button"
           aria-label={confirming ? `Confirm deleting ${job.title}` : `Delete ${job.title}`}
           onClick={() => (confirming ? onDelete() : setConfirming(true))}
           onBlur={() => setConfirming(false)}
-          className="absolute top-2.5 right-2.5 flex h-8 min-w-8 items-center justify-center rounded-full bg-black/75 px-2 text-white opacity-0 outline-none transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:opacity-100"
+          className="absolute top-3.5 right-3.5 z-10 flex h-8 min-w-8 items-center justify-center rounded-full bg-black/75 px-2 text-white opacity-0 outline-none transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:opacity-100"
         >
           {confirming ? <span className="px-1.5">Delete</span> : <TrashIcon size={16} />}
         </button>

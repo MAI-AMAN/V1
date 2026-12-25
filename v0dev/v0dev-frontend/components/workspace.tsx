@@ -9,6 +9,8 @@ import { Composer } from "@/components/composer";
 import { Hint } from "@/components/hint";
 import { useKey } from "@/components/key-dialog";
 import { Questions } from "@/components/questions";
+import { LatticeLoader } from "@/components/react-bits/LatticeLoader";
+import ShinyText from "@/components/react-bits/ShinyText";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Spinner } from "@/components/ui/spinner";
@@ -175,8 +177,10 @@ function History({ job, shown, busy, sending, onPick, onChangeKey, onRetry }: { 
       </ul>
       {busy ? (
         <p role="status" className="flex h-9 items-center gap-2.5 px-3 text-muted-foreground">
-          <Spinner size={16} />
-          <span className="truncate">{job.task === "change" && job.step === "Making your change" ? job.instruction : job.step || "Starting"}</span>
+          <LatticeLoader className="text-ring" />
+          <ShinyText color="#9a9a9a" shineColor="#f2f2f2" speed={1.8} delay={0.6} className="min-w-0 truncate">
+            {job.task === "change" && job.step === "Making your change" ? job.instruction : job.step || "Starting"}
+          </ShinyText>
           <Clock key={job.step} />
         </p>
       ) : null}
@@ -253,7 +257,7 @@ function Waiting({ job, busy, sending, onRetry, onChangeKey }: { job: Job; busy:
   if (job.live?.started) return <LivePreview key={job.live.id} id={job.id} title={job.title} live={job.live} />;
   return busy ? (
     <div className="grid h-full place-items-center">
-      <Spinner size={22} className="text-muted-foreground" />
+      <LatticeLoader cell={7} className="text-ring" />
     </div>
   ) : null;
 }

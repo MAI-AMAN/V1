@@ -86,3 +86,30 @@
     transform: translateY(300%);
   }
 }
+
+/* The cells of the lattice loader, lit one after another. */
+.lattice-cell {
+  animation: lattice-cell infinite cubic-bezier(0.4, 0, 0.3, 1);
+}
+
+@keyframes lattice-cell {
+  0%,
+  62%,
+  100% {
+    opacity: 0.15;
+    transform: scale(0.78);
+  }
+
+  18%,
+  42% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lattice-cell {
+    opacity: 0.7;
+    animation: none;
+  }
+}
