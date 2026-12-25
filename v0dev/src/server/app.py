@@ -14,6 +14,7 @@ import re
 import secrets
 import shutil
 import tempfile
+import threading
 import time
 import zipfile
 from contextlib import nullcontext
@@ -21,6 +22,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlparse
 
+import httpx
 from fastapi import APIRouter, Depends, FastAPI, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
@@ -38,7 +40,9 @@ MAX_BODY = 100_000
 # Seconds a request may take in all, including sending its body. Slow senders are cut off.
 UPLOAD_SECONDS = 480
 POST_SECONDS = 40
-KEEP_DAYS = 30
+KEEP_DAYS = int(os.environ.get("KEEP_DAYS", 30))
+# A builder that only runs on demand asks to be put to sleep after this long without visitors.
+IDLE_SECONDS = 180
 # How long a browser has to start sending its recording, and how many may be waiting at once.
 TICKET_SECONDS = 600
 MAX_TICKETS = 5000
@@ -111,6 +115,8 @@ def create_app(store: JobStore, site: str = "", client: Callable[[str], GeminiCl
     if secret and (not site or len(secret) < 32):
         raise ValueError("BUILDER_SECRET needs at least 32 characters, and APP_ORIGIN")
     tickets = Tickets()
+    started = time.monotonic()
+    app_state = {"open": 0, "seen": started}
     hosts = LOCAL | ({urlparse(site).hostname} if site else set())
     # An open build page asks for news about 40 times a minute, and a full home page loads up to 200 pictures.
     reads, writes = RateLimit(per_minute=1200, burst=400), RateLimit(per_minute=40, burst=20)
@@ -143,7 +149,15 @@ def create_app(store: JobStore, site: str = "", client: Callable[[str], GeminiCl
     @app.middleware("http")
     async def guard(request: Request, call_next):
         if request.url.path == "/health" and request.method == "GET":
-            return JSONResponse({"ok": True})
+            return JSONResponse({"ok": True, "busy": store.busy() + app_state["open"], "seconds": round(time.monotonic() - started)})
+        app_state["open"] += 1
+        try:
+            return await admit(request, call_next)
+        finally:
+            app_state["open"] -= 1
+            app_state["seen"] = time.monotonic()
+
+    async def admit(request: Request, call_next):
         given = request.headers.get("x-builder-secret", "")
         trusted = bool(secret) and hmac.compare_digest(given.encode(), secret.encode())
         if secret and not trusted:
@@ -330,7 +344,21 @@ def create_app(store: JobStore, site: str = "", client: Callable[[str], GeminiCl
                         headers={"Content-Disposition": f'attachment; filename="{name}.zip"'})
 
     app.include_router(job)
+    app.state.is_idle = lambda: (not store.busy() and not app_state["open"]
+                                 and time.monotonic() - app_state["seen"] > IDLE_SECONDS)
     return app
+
+
+def sleep_when_idle(is_idle: Callable[[], bool], site: str, secret: str) -> None:
+    """Ask the web app to stop this machine once nobody needs it, so free hours aren't used up."""
+    while True:
+        time.sleep(15)
+        if is_idle():
+            try:
+                httpx.post(f"{site}/api/sleep", headers={"X-Builder-Secret": secret}, timeout=60)
+            except httpx.HTTPError as error:
+                logging.warning("Could not go to sleep: %s", type(error).__name__)
+            time.sleep(45)
 
 
 def server_options() -> dict:
@@ -353,5 +381,8 @@ if __name__ == "__main__":
     address = os.environ.get("HOST", "127.0.0.1")
     if address not in LOCAL and not shared_secret:
         raise SystemExit("Set BUILDER_SECRET and APP_ORIGIN before opening the builder to other computers.")
-    uvicorn.run(create_app(builds, site=site_address, secret=shared_secret), host=address,
+    web = create_app(builds, site=site_address, secret=shared_secret)
+    if os.environ.get("SLEEP_WHEN_IDLE") and shared_secret:
+        threading.Thread(target=sleep_when_idle, args=(web.state.is_idle, site_address, shared_secret), daemon=True).start()
+    uvicorn.run(web, host=address,
                 port=int(os.environ.get("PORT") or os.environ.get("API_PORT") or 8787), **server_options())

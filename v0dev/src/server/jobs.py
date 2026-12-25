@@ -2,6 +2,7 @@
 import io
 import json
 import logging
+import os
 import re
 import secrets
 import shutil
@@ -31,6 +32,8 @@ MAX_ACTIVE = 20
 MAX_SAVED_EACH = 200
 MAX_VERSIONS = 60
 MIN_FREE_BYTES = 1_000_000_000
+# Some free hosts limit how much may be saved in all. 0 means no limit.
+MAX_SAVED_BYTES = int(os.environ.get("MAX_SAVED_GB", 0)) * 1_000_000_000
 WORKERS = 4
 BUSY = ("running", "queued")
 LOCAL_OWNER = "local"
@@ -152,6 +155,10 @@ class JobStore:
         """The page with its pictures built in, ready to show."""
         return show_pictures(self.html(job_id, number), self.pictures(job_id))
 
+    def busy(self) -> int:
+        with self._lock:
+            return sum(1 for job in self._jobs.values() if job["status"] in BUSY)
+
     # ── Actions ───────────────────────────────────────────────────────
 
     def _remove_old(self) -> None:
@@ -178,6 +185,8 @@ class JobStore:
             raise JobError(f"You already have {MAX_ACTIVE_EACH} builds running. Wait for one to finish.", 429)
         if len(active) >= MAX_ACTIVE:
             raise JobError("Too many builds are running. Try again in a few minutes.", 503)
+        if MAX_SAVED_BYTES and sum(f.stat().st_size for f in self.root.glob("*/*")) > MAX_SAVED_BYTES:
+            raise JobError("V1 is full right now. Try again tomorrow.", 507)
         if shutil.disk_usage(self.root).free < MIN_FREE_BYTES:
             raise JobError("There isn't enough disk space for another build.", 507)
 

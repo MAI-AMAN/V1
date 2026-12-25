@@ -563,7 +563,7 @@ class ServerTest(unittest.TestCase):
 
     def test_only_the_web_app_with_the_secret_gets_in(self):
         outside, inside, site = self.split_app()
-        self.assertEqual(outside.get("/health").json(), {"ok": True})
+        self.assertEqual(outside.get("/health").json()["ok"], True)
         self.assertEqual(inside.get("/api/jobs").status_code, 200)
         self.assertEqual(inside.get("/api/jobs", headers={"origin": "https://evil.example"}).status_code, 403)
         for headers in ({}, {"origin": site}, {"x-builder-secret": "s" * 39}, {"x-builder-secret": "\u00e9".encode()}):
@@ -595,6 +595,24 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((refused.status_code, refused.headers["access-control-allow-origin"]), (401, site))
         with mock.patch("src.server.app.TICKET_SECONDS", -1):
             self.assertEqual(send(inside.post("/api/tickets", json={}).json()["ticket"]).status_code, 403)
+
+    def test_sleeps_only_when_nobody_needs_it(self):
+        outside, inside, _ = self.split_app()
+        idle = outside.app.state.is_idle
+        self.assertFalse(idle())
+        with mock.patch("src.server.app.IDLE_SECONDS", -1):
+            self.assertTrue(idle())
+            ticket = inside.post("/api/tickets", json={}).json()["ticket"]
+            outside.post("/api/jobs", data={"prompt": "x"}, headers={"origin": "https://site.example", "x-ticket": ticket, "x-gemini-key": KEY})
+            self.assertFalse(idle())
+        self.assertEqual(outside.get("/health").json()["busy"], 1)
+
+    def test_stops_taking_builds_when_the_saved_limit_is_reached(self):
+        web, _ = self.app()
+        (Path(self.folder.name) / "old").mkdir()
+        (Path(self.folder.name) / "old" / "video.mp4").write_bytes(b"x" * 100)
+        with mock.patch.object(jobs, "MAX_SAVED_BYTES", 50):
+            self.assertEqual(web.post("/api/jobs", data={"prompt": "A bakery"}).status_code, 507)
 
     def slow_app(self):
         """An app whose Gemini never answers until the returned event is set."""

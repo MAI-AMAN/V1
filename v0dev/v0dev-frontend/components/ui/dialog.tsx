@@ -7,7 +7,7 @@ import type React from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-/* From the Coss UI dialog, trimmed to what v0dev uses. */
+/* From the Coss UI dialog, trimmed to what V1 uses. */
 export const Dialog: typeof DialogPrimitive.Root = DialogPrimitive.Root;
 
 export function DialogPopup({ className, children, ...props }: DialogPrimitive.Popup.Props): React.ReactElement {

@@ -108,7 +108,7 @@ export default function HomePage() {
       }}
     >
       <header className="flex h-14 items-center justify-between">
-        <span className="text-[17px] font-semibold tracking-tight">v0dev</span>
+        <span className="text-[17px] font-semibold tracking-tight">V1</span>
         <Button variant="ghost" className="-mr-3" onClick={() => void askForKey()}>
           <KeyIcon />
           Gemini key

@@ -6,11 +6,11 @@ import { PageCompare } from "@/components/compare/page-compare";
 import { Button } from "@/components/ui/button";
 
 export const metadata: Metadata = {
-  title: "Example rebuild, v0dev",
+  title: "Example rebuild, V1",
   description: "A page rebuilt from a screen recording, next to the original",
 };
 
-/** A real result saved with the app, so anyone can see what v0dev does without a key or a builder. */
+/** A real result saved with the app, so anyone can see what V1 does without a key or a builder. */
 export default function ExamplePage() {
   return (
     <main className="flex h-dvh flex-col p-2">

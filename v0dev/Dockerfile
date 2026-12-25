@@ -5,7 +5,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PLAYWRIGHT_BROWSERS_PATH=/brows
     HOST=0.0.0.0 PORT=8787 DATA_DIR=/data CHROMIUM_SANDBOX=0
 
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libgl1 libglib2.0-0 fonts-liberation fonts-noto-core tini \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libgl1 libglib2.0-0 libatomic1 fonts-liberation fonts-noto-core tini \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements.lock .
 RUN pip install --no-cache-dir -r requirements.lock && playwright install --with-deps chromium-headless-shell \

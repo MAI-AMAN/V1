@@ -13,9 +13,9 @@ const address = process.env.VERCEL_PROJECT_PRODUCTION_URL;
 
 export const metadata: Metadata = {
   metadataBase: new URL(address ? `https://${address}` : "http://localhost:3000"),
-  title: "v0dev",
+  title: "V1",
   description: "Turn a screen recording or a sentence into a website",
-  openGraph: { title: "v0dev", description: "Turn a screen recording or a sentence into a website", type: "website" },
+  openGraph: { title: "V1", description: "Turn a screen recording or a sentence into a website", type: "website" },
   twitter: { card: "summary_large_image" },
 };
 

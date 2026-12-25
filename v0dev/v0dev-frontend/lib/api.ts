@@ -71,9 +71,21 @@ export class RequestError extends Error {
   }
 }
 
+let waking: Promise<void> | null = null;
+
+/** The hosted builder sleeps when nobody uses it. Starting it takes a few seconds. */
+function wake() {
+  waking ??= send<{ ok: true }>("/api/wake", { method: "POST" }, false)
+    .then(() => undefined)
+    .finally(() => {
+      waking = null;
+    });
+  return waking;
+}
+
 const request = <T>(path: string, init?: RequestInit) => send<T>(`/api/jobs${path}`, init);
 
-async function send<T>(url: string, init?: RequestInit): Promise<T> {
+async function send<T>(url: string, init?: RequestInit, canWake = Boolean(BUILDER)): Promise<T> {
   let response: Response;
   try {
     response = await fetch(url, init);
@@ -81,6 +93,11 @@ async function send<T>(url: string, init?: RequestInit): Promise<T> {
     throw new RequestError(unreachable());
   }
   const body = await response.json().catch(() => null);
+  // These come from the sleeping machine's address, so the builder never saw the request and it is safe to repeat.
+  if (body === null && canWake && [410, 502].includes(response.status)) {
+    await wake();
+    return send<T>(url, init, false);
+  }
   // Our own replies are always JSON. Anything else came from something in between.
   if (!response.ok || body === null || typeof body !== "object") {
     throw new RequestError(typeof body?.error === "string" ? body.error : unreachable(), response.status);
@@ -111,6 +128,7 @@ export async function createJob(prompt: string, video: File | null) {
   form.append("prompt", prompt);
   if (video) form.append("video", video);
   if (!BUILDER) return request<Job>("", { method: "POST", headers: withKey(), body: form });
+  await wake();
   const { ticket } = await send<{ ticket: string }>("/api/tickets", { method: "POST", body: "{}" });
   return send<Job>(`${BUILDER}/api/jobs`, { method: "POST", headers: withKey({ "X-Ticket": ticket }), body: form });
 }
@@ -118,10 +136,7 @@ export async function createJob(prompt: string, video: File | null) {
 export async function checkKey(key: string) {
   // Header values can only hold plain characters, so catch a wrong paste here.
   if (!/^[\w.-]{20,200}$/.test(key)) throw new Error("That doesn't look like a Gemini key.");
-  const response = await fetch("/api/key", { method: "POST", headers: { "X-Gemini-Key": key } }).catch(() => null);
-  if (response?.ok) return;
-  const body = await response?.json().catch(() => null);
-  throw new Error(typeof body?.error === "string" ? body.error : unreachable());
+  await send("/api/key", { method: "POST", headers: { "X-Gemini-Key": key } });
 }
 
 /** Loads a build, keeps it fresh while work is running, and checks again when the person returns to the tab. */

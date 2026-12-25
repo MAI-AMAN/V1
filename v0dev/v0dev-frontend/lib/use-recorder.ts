@@ -22,7 +22,7 @@ export function useRecorder(onDone: (file: File) => void, onMessage: (message: s
       const passed = Math.floor((Date.now() - started) / 1000);
       setSeconds(Math.min(passed, MAX_SECONDS));
       if (passed >= MAX_SECONDS && recorder.current?.state === "recording") {
-        onMessage("Recording stopped at 3 minutes, the longest v0dev can use.");
+        onMessage("Recording stopped at 3 minutes, the longest V1 can use.");
         stop();
       }
     }, 500);

@@ -2,7 +2,7 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Dark neutral tokens from the Coss UI theme, with v0dev's blue as the accent. */
+/* Dark neutral tokens from the Coss UI theme, with V1's blue as the accent. */
 :root {
   color-scheme: dark;
   --radius: 0.625rem;

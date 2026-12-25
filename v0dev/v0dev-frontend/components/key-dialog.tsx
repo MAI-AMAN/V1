@@ -95,7 +95,7 @@ function KeyForm({ hasKey, onDone }: { hasKey: boolean; onDone: (saved: boolean)
     >
       <DialogTitle>{hasKey ? "Change your Gemini key" : "Add your Gemini key"}</DialogTitle>
       <DialogDescription className="mt-1 pr-6">
-        v0dev builds with your own key. It&apos;s saved only in this browser.
+        V1 builds with your own key. It&apos;s saved only in this browser.
       </DialogDescription>
       <input
         type="password"
