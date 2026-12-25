@@ -93,15 +93,18 @@ interface Options {
   repeat?: boolean;
 }
 
-async function send<T>(url: string, init: RequestInit = {}, options: Options = {}): Promise<T> {
+async function send<T>(url: string, init: RequestInit = {}, options: Options = {}, tries = 1): Promise<T> {
   const { canWake = Boolean(BUILDER), patience = 30_000, repeat = !init.method } = options;
   let response: Response;
   try {
-    // When a connection drops briefly, a request can stay unanswered and a browser would wait minutes for it.
-    const limit = repeat ? Math.min(patience, 8000) : patience;
+    // A dropped connection leaves requests unanswered. Browsers only notice, and connect again, when they keep being asked.
+    const limit = repeat && tries < 5 ? 5000 : patience;
     response = await fetch(url, Number.isFinite(limit) ? { ...init, signal: AbortSignal.timeout(limit) } : init);
   } catch {
-    if (repeat) return send<T>(url, init, { ...options, repeat: false });
+    if (repeat && tries < 5) {
+      await new Promise((resolve) => setTimeout(resolve, 300 * tries));
+      return send<T>(url, init, options, tries + 1);
+    }
     throw new RequestError(unreachable());
   }
   const body = await response.json().catch(() => null);
