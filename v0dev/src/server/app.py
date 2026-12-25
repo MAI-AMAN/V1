@@ -2,9 +2,11 @@
 
 By default it serves one person on their own computer. Set APP_ORIGIN=https://your-site to serve
 many people: each browser then gets a private cookie and only sees its own builds.
+Set BUILDER_SECRET too when the web app runs elsewhere, such as on Vercel. Then only that web app gets in.
 """
 import asyncio
 import hashlib
+import hmac
 import io
 import logging
 import os
@@ -12,6 +14,7 @@ import re
 import secrets
 import shutil
 import tempfile
+import time
 import zipfile
 from contextlib import nullcontext
 from pathlib import Path
@@ -36,6 +39,9 @@ MAX_BODY = 100_000
 UPLOAD_SECONDS = 480
 POST_SECONDS = 40
 KEEP_DAYS = 30
+# How long a browser has to start sending its recording, and how many may be waiting at once.
+TICKET_SECONDS = 600
+MAX_TICKETS = 5000
 LIVE_PAUSE = 0.2
 LIVE_QUIET_SECONDS = 10
 LOCAL = {"localhost", "127.0.0.1"}
@@ -78,9 +84,33 @@ def protected(html: str) -> str:
     return f'<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{DOWNLOAD_POLICY}">{body}'
 
 
-def create_app(store: JobStore, site: str = "", client: Callable[[str], GeminiClient] = GeminiClient) -> FastAPI:
+class Tickets:
+    """One-use passes that let a browser send its recording straight here, not through the web app's host."""
+
+    def __init__(self):
+        self._open: dict[str, tuple[str, str, float]] = {}
+
+    def give(self, owner: str, visitor: str) -> str:
+        now = time.monotonic()
+        self._open = {k: v for k, v in self._open.items() if v[2] > now}
+        if len(self._open) >= MAX_TICKETS:
+            raise JobError("Too many people are starting builds. Try again in a minute.", 503)
+        ticket = secrets.token_urlsafe(32)
+        self._open[ticket] = (owner, visitor, now + TICKET_SECONDS)
+        return ticket
+
+    def use(self, ticket: str) -> Optional[tuple[str, str]]:
+        owner, visitor, until = self._open.pop(ticket, ("", "", 0.0))
+        return (owner, visitor) if until > time.monotonic() else None
+
+
+def create_app(store: JobStore, site: str = "", client: Callable[[str], GeminiClient] = GeminiClient,
+               secret: str = "") -> FastAPI:
     if site and not re.fullmatch(r"https://[a-z0-9.-]+", site):
         raise ValueError("APP_ORIGIN must look like https://example.com")
+    if secret and (not site or len(secret) < 32):
+        raise ValueError("BUILDER_SECRET needs at least 32 characters, and APP_ORIGIN")
+    tickets = Tickets()
     hosts = LOCAL | ({urlparse(site).hostname} if site else set())
     # An open build page asks for news about 40 times a minute, and a full home page loads up to 200 pictures.
     reads, writes = RateLimit(per_minute=1200, burst=400), RateLimit(per_minute=40, burst=20)
@@ -93,18 +123,60 @@ def create_app(store: JobStore, site: str = "", client: Callable[[str], GeminiCl
     def refuse(message: str, status: int) -> JSONResponse:
         return JSONResponse({"error": message}, status)
 
+    async def direct(request: Request, call_next):
+        """A recording sent straight from the web app's page. The ticket stands in for the cookie and the secret."""
+        if request.headers.get("origin") != site:
+            return refuse("Not allowed.", 403)
+        if request.method == "OPTIONS":
+            response = Response(status_code=204, headers={
+                "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "x-ticket, x-gemini-key",
+                "Access-Control-Max-Age": "600"})
+        elif holder := tickets.use(request.headers.get("x-ticket", "")):
+            request.state.owner, request.state.visitor = holder
+            response = await handle(request, call_next)
+        else:
+            response = refuse("Your upload took too long to start. Try again.", 403)
+        response.headers["Access-Control-Allow-Origin"] = site
+        response.headers["Vary"] = "Origin"
+        return response
+
     @app.middleware("http")
     async def guard(request: Request, call_next):
+        if request.url.path == "/health" and request.method == "GET":
+            return JSONResponse({"ok": True})
+        given = request.headers.get("x-builder-secret", "")
+        trusted = bool(secret) and hmac.compare_digest(given.encode(), secret.encode())
+        if secret and not trusted:
+            if request.url.path == "/api/jobs" and request.method in ("POST", "OPTIONS"):
+                return await direct(request, call_next)
+            return refuse("Not allowed.", 403)
         origin = request.headers.get("origin")
         # Stops other websites open in the same browser from using this API.
-        if (request.url.hostname not in hosts or (origin and urlparse(origin).hostname not in hosts)
+        if ((request.url.hostname not in hosts and not trusted) or (origin and urlparse(origin).hostname not in hosts)
                 or request.headers.get("sec-fetch-site", "none") not in ("none", "same-origin")):
             return refuse("Not allowed.", 403)
         visitor = request.client.host if request.client else ""
-        if site:
+        if trusted:
+            visitor = request.headers.get("x-visitor", "")[:64]
+        elif site:
             # The HTTPS proxy adds the real address last. Anything before it could be made up by the visitor.
             visitor = request.headers.get("x-forwarded-for", visitor).split(",")[-1].strip()[:64]
         request.state.visitor = visitor
+        token, known = "", True
+        request.state.owner = LOCAL_OWNER
+        if site:
+            token = request.cookies.get(COOKIE, "")
+            known = bool(TOKEN_PATTERN.fullmatch(token))
+            token = token if known else secrets.token_urlsafe(32)
+            request.state.owner = hashlib.sha256(token.encode()).hexdigest()
+        response = await handle(request, call_next)
+        if not known and response.status_code < 400:
+            response.set_cookie(COOKIE, token, max_age=31_536_000, path="/", secure=True, httponly=True, samesite="lax")
+        return response
+
+    async def handle(request: Request, call_next):
+        """Applies the limits. The owner and the visitor are already known here."""
+        visitor = request.state.visitor
         if not (reads if request.method == "GET" else writes).allow(visitor):
             return JSONResponse({"error": "Too many requests. Wait a moment and try again."}, 429, {"Retry-After": "10"})
         upload = False
@@ -115,13 +187,6 @@ def create_app(store: JobStore, site: str = "", client: Callable[[str], GeminiCl
             upload = request.url.path == "/api/jobs"
             if int(size) > (MAX_UPLOAD + MAX_BODY if upload else MAX_BODY):
                 return refuse("That video is over 200 MB. Try a shorter one." if upload else "That's too long.", 413)
-        token = ""
-        request.state.owner = LOCAL_OWNER
-        if site:
-            token = request.cookies.get(COOKIE, "")
-            known = bool(TOKEN_PATTERN.fullmatch(token))
-            token = token if known else secrets.token_urlsafe(32)
-            request.state.owner = hashlib.sha256(token.encode()).hexdigest()
         try:
             with uploads.hold(visitor) if upload and int(size) > MAX_BODY else nullcontext():
                 async with asyncio.timeout(UPLOAD_SECONDS if upload else POST_SECONDS):
@@ -133,8 +198,6 @@ def create_app(store: JobStore, site: str = "", client: Callable[[str], GeminiCl
         response.headers.setdefault("Cache-Control", "no-store")
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
-        if site and not known:
-            response.set_cookie(COOKIE, token, max_age=31_536_000, path="/", secure=True, httponly=True, samesite="lax")
         return response
 
     @app.exception_handler(JobError)
@@ -155,6 +218,10 @@ def create_app(store: JobStore, site: str = "", client: Callable[[str], GeminiCl
         except ModelsBusy:
             raise JobError("Can't reach Gemini to check the key. Try again.", 503) from None
         return {"ok": True}
+
+    @app.post("/api/tickets")
+    def give_ticket(request: Request):
+        return {"ticket": tickets.give(request.state.owner, request.state.visitor)}
 
     @app.get("/api/jobs")
     def list_jobs(request: Request):
@@ -280,6 +347,11 @@ if __name__ == "__main__":
     logging.getLogger("httpx").setLevel(logging.WARNING)
     site_address = os.environ.get("APP_ORIGIN", "").rstrip("/")
     # Builds on your own computer are kept until you delete them.
-    builds = JobStore(ROOT / "data/jobs", keep_days=KEEP_DAYS if site_address else None)
-    uvicorn.run(create_app(builds, site=site_address), host="127.0.0.1",
-                port=int(os.environ.get("API_PORT", 8787)), **server_options())
+    folder = Path(os.environ.get("DATA_DIR") or ROOT / "data") / "jobs"
+    builds = JobStore(folder, keep_days=KEEP_DAYS if site_address else None)
+    shared_secret = os.environ.get("BUILDER_SECRET", "")
+    address = os.environ.get("HOST", "127.0.0.1")
+    if address not in LOCAL and not shared_secret:
+        raise SystemExit("Set BUILDER_SECRET and APP_ORIGIN before opening the builder to other computers.")
+    uvicorn.run(create_app(builds, site=site_address, secret=shared_secret), host=address,
+                port=int(os.environ.get("PORT") or os.environ.get("API_PORT") or 8787), **server_options())

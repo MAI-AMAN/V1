@@ -2,7 +2,7 @@
 
 import { ArrowLeftIcon, ArrowSquareOutIcon, DesktopIcon, DeviceMobileIcon, DownloadSimpleIcon } from "@phosphor-icons/react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { PageCompare } from "@/components/compare/page-compare";
 import { Composer } from "@/components/composer";
@@ -250,12 +250,33 @@ function Waiting({ job, busy, sending, onRetry, onChangeKey }: { job: Job; busy:
     );
   }
   if (job.reference) return <Recording id={job.id} title={job.title} busy={busy} live={job.live ?? null} />;
-  if (job.live?.started) return <Preview key={job.live.id} src={liveUrl(job.id, job.live.id)} device="desktop" title={job.title} />;
+  if (job.live?.started) return <LivePreview key={job.live.id} id={job.id} title={job.title} live={job.live} />;
   return busy ? (
     <div className="grid h-full place-items-center">
       <Spinner size={22} className="text-muted-foreground" />
     </div>
   ) : null;
+}
+
+/**
+ * Loads the page being written again if its connection is cut early, as some hosts do after two minutes.
+ * The builder then sends everything written so far, and carries on.
+ */
+function useLiveSource(id: string, live: Live | null | undefined) {
+  const [again, setAgain] = useState(0);
+  const latest = useRef(live);
+  useEffect(() => {
+    latest.current = live;
+  }, [live]);
+  const onLoad = useCallback(() => {
+    const ended = latest.current?.id;
+    // The news that the page is finished can arrive a little after the page itself.
+    window.setTimeout(() => {
+      const now = latest.current;
+      if (now && now.id === ended && !now.finished) setAgain((count) => count + 1);
+    }, 4000);
+  }, []);
+  return { src: live ? `${liveUrl(id, live.id)}${again ? `?again=${again}` : ""}` : "", onLoad };
 }
 
 /** The recording, dimmed, with the new page appearing over it one section at a time. */
@@ -266,6 +287,7 @@ function Recording({ id, title, busy, live }: { id: string; title: string; busy:
   const scale = size.width / 1280;
   const writing = live?.started && scale > 0 ? live : null;
   const top = writing ? writing.top * scale : null;
+  const source = useLiveSource(id, writing);
 
   // Keep the section being written in view, until the person scrolls somewhere themselves.
   useEffect(() => {
@@ -300,7 +322,8 @@ function Recording({ id, title, busy, live }: { id: string; title: string; busy:
               <iframe
                 key={writing.id}
                 title={`${title}, being written`}
-                src={liveUrl(id, writing.id)}
+                src={source.src}
+                onLoad={source.onLoad}
                 sandbox=""
                 tabIndex={-1}
                 className="pointer-events-none origin-top-left bg-white"
@@ -315,7 +338,12 @@ function Recording({ id, title, busy, live }: { id: string; title: string; busy:
   );
 }
 
-function Preview({ src, device, title }: { src: string; device: Device; title: string }) {
+function LivePreview({ id, title, live }: { id: string; title: string; live: Live }) {
+  const { src, onLoad } = useLiveSource(id, live);
+  return <Preview src={src} device="desktop" title={title} onLoad={onLoad} />;
+}
+
+function Preview({ src, device, title, onLoad }: { src: string; device: Device; title: string; onLoad?: () => void }) {
   const [ref, size] = useSize<HTMLDivElement>();
   const phone = device === "phone";
   // Desktop pages are drawn at full width and scaled to fit, so the layout is the real one.
@@ -330,6 +358,7 @@ function Preview({ src, device, title }: { src: string; device: Device; title: s
           title={`Preview of ${title}`}
           src={src}
           sandbox=""
+          onLoad={onLoad}
           className={cn("origin-top-left bg-white", phone && "mx-auto rounded-2xl")}
           style={{ width, height, transform: scale === 1 ? undefined : `scale(${scale})` }}
         />

@@ -19,7 +19,9 @@ export default function HomePage() {
   const [video, setVideo] = useState<{ file: File; url: string } | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [jobs, setJobs] = useState<JobSummary[]>([]);
+  // Null until the list has loaded.
+  const [jobs, setJobs] = useState<JobSummary[] | null>(null);
+  const [offline, setOffline] = useState<string | null>(null);
   // A second click can arrive before the screen updates, so this is checked at once.
   const locked = useRef(false);
   const gone = useRef(false);
@@ -46,7 +48,7 @@ export default function HomePage() {
   const recorder = useRecorder(attach, setError);
 
   useEffect(() => {
-    listJobs().then(setJobs, (problem: Error) => setError(problem.message));
+    listJobs().then(setJobs, (problem: Error) => setOffline(problem.message));
   }, []);
 
   const working = sending || recorder.recording || video !== null;
@@ -73,6 +75,7 @@ export default function HomePage() {
     }
     setSending(true);
     setError(null);
+    setOffline(null);
     try {
       const job = await createJob(prompt, video?.file ?? null);
       if (!gone.current) router.push(`/build/${job.id}`);
@@ -86,7 +89,7 @@ export default function HomePage() {
   const remove = async (id: string) => {
     try {
       await deleteJob(id);
-      setJobs((list) => list.filter((job) => job.id !== id));
+      setJobs((list) => list?.filter((job) => job.id !== id) ?? null);
     } catch (problem) {
       setError((problem as Error).message);
     }
@@ -129,11 +132,17 @@ export default function HomePage() {
           onVideo={attach}
           recorder={recorder}
         />
-        {error ? <p role="alert" className="mt-3 px-3 text-danger">{error}</p> : null}
+        {error ? (
+          <p role="alert" className="mt-3 px-3 text-danger">{error}</p>
+        ) : offline && !sending ? (
+          <p role="status" className="mt-3 px-3 text-muted-foreground">{offline}</p>
+        ) : null}
         {sending ? <p role="status" className="mt-3 px-3 text-muted-foreground">{video ? "Preparing your recording" : "Starting"}</p> : null}
       </section>
 
-      {jobs.length > 0 ? (
+      {jobs?.length === 0 || offline ? <ExampleCard /> : null}
+
+      {jobs && jobs.length > 0 ? (
         <section aria-label="Your websites" className="mx-auto mt-20 grid w-full max-w-[1040px] grid-cols-1 gap-x-5 gap-y-7 pb-16 sm:grid-cols-2 lg:grid-cols-3">
           {jobs.map((job) => (
             <JobCard key={job.id} job={job} onDelete={() => remove(job.id)} />
@@ -141,6 +150,26 @@ export default function HomePage() {
         </section>
       ) : null}
     </main>
+  );
+}
+
+/** A finished rebuild to look at, for anyone who hasn't made one yet. */
+function ExampleCard() {
+  return (
+    <Link href="/example" className="group mx-auto mt-14 mb-16 block w-full max-w-[440px] rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <span className="grid aspect-[16/10] grid-cols-2 gap-0.5 overflow-hidden rounded-2xl bg-background">
+        {["original", "rebuilt"].map((side) => (
+          <span key={side} className="overflow-hidden bg-panel">
+            {/* eslint-disable-next-line @next/next/no-img-element -- a fixed local picture */}
+            <img src={`/example/${side}.jpg`} alt="" className={`h-full w-[200%] max-w-none object-cover object-top transition-opacity group-hover:opacity-85 ${side === "rebuilt" ? "-translate-x-1/2" : ""}`} />
+          </span>
+        ))}
+      </span>
+      <span className="flex h-8 items-end justify-between gap-3 px-1">
+        <span className="font-medium">See a rebuilt page</span>
+        <span className="text-muted-foreground tabular-nums">90% match</span>
+      </span>
+    </Link>
   );
 }
 

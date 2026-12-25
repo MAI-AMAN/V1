@@ -1,22 +1,6 @@
-# v0dev
+# v0dev, in detail
 
-Turn a screen recording or a sentence into a website.
-
-- **From a recording:** v0dev rebuilds the page, compares it with the recording, and repairs the differences. Each version gets a match score, and the best one is kept.
-- **From a description:** it asks a few short questions, builds the page, then checks it on desktop and phone.
-
-The first version appears while it is being written, section by section. You can then ask for changes, compare versions with the original, and download the page as a ZIP.
-
-## Run it
-
-You need Node 20.9+, Python 3.12+ and ffmpeg. On a Mac: `brew install node python ffmpeg`.
-
-1. Run `./scripts/dev.sh` from the `v0dev` folder and open http://localhost:3000.
-2. Paste your own [Gemini API key](https://aistudio.google.com/apikey) when the app asks for it.
-
-Add `--production` for the optimised version of the web app.
-
-For the best result, record one browser tab and scroll slowly through the whole page. You can start at the top or the bottom. Recordings are cut at 3 minutes.
+The [front page](../README.md) shows what it does and how to start it. This file covers how it works, its limits, safety and hosting.
 
 ## How the rebuild works
 
@@ -52,12 +36,37 @@ If a Gemini model is busy, the next one is tried. The list is in `src/vision/gem
 
 ### Serving other people
 
-1. Copy `Caddyfile.example` to `Caddyfile`, put in your address, and run [Caddy](https://caddyserver.com) with it. It adds HTTPS and cuts off slow or oversized requests.
-2. Start the app with `APP_ORIGIN=https://your-site ./scripts/dev.sh --production`.
+The web app and the builder can run in two places. **The web app fits Vercel.** The builder doesn't: a build takes up to 10 minutes, uses a real browser and ffmpeg, and saves files, so it needs a small server that stays on.
+
+**1. The builder, on Railway** (or any host that runs a Dockerfile)
+
+1. Make a new project from this repository and set its root directory to `v0dev`. `railway.json` does the rest.
+2. Add a volume mounted at `/data`, or saved builds disappear with every update.
+3. Make a secret with `openssl rand -hex 32` and set two variables:
+
+| Variable | Value |
+|---|---|
+| `APP_ORIGIN` | The web app's address, such as `https://your-app.vercel.app` |
+| `BUILDER_SECRET` | The secret |
+
+4. Give the service a public address. `https://that-address/health` should answer `{"ok":true}`.
+
+**2. The web app, on Vercel**
+
+1. Import this repository and set the root directory to `v0dev/v0dev-frontend`.
+2. Set `BUILDER_URL` to the builder's address and `BUILDER_SECRET` to the same secret, then deploy again.
+
+Without those two, the site still opens and shows the example, but nobody can build.
+
+The builder refuses anyone who doesn't come through the web app with the secret. Recordings are the one exception: they go straight from the browser to the builder with a one-use ticket, because Vercel limits request sizes and times.
+
+**Or everything on one server:** copy `Caddyfile.example` to `Caddyfile`, put in your address, run [Caddy](https://caddyserver.com) with it, then start `APP_ORIGIN=https://your-site ./scripts/dev.sh --production`.
 
 Each browser gets a private cookie and only sees its own builds. There are no logins, so clearing cookies loses access to old builds. **Builds are deleted after 30 days in this mode**, so the disk can't fill up.
 
-Limits per visitor are in `src/server/limits.py` and `src/server/jobs.py`. They stop one person or a small flood. A large attack from many machines needs a service such as Cloudflare in front. If you add one, set up Caddy's `trusted_proxies` so visitors are still told apart. This mode was attacked on one computer behind Caddy, but has not been run on a public server yet.
+In the Docker image, Chromium's own sandbox is off because most hosts block it. The container, a user without root, and pages without scripts or network access protect the server instead.
+
+Limits per visitor are in `src/server/limits.py` and `src/server/jobs.py`. They stop one person or a small flood. A large attack from many machines needs a service such as Cloudflare in front.
 
 ## Checks
 

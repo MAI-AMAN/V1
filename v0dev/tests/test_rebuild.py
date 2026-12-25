@@ -349,7 +349,7 @@ class LiveTest(unittest.TestCase):
             seen.append((live.step, live.summary()["bottom"]))
         self.assertEqual(seen, [("", 0), ("Choosing colours and type", 0), ("Writing the page", 0), *[("Writing Header, 1 of 2", 200)] * 3,
                                 ("Writing Projects, 2 of 2", 500)])
-        self.assertEqual({**live.summary(), "id": ""}, {"id": "", "started": True, "top": 200, "bottom": 500, "height": 500})
+        self.assertEqual({**live.summary(), "id": ""}, {"id": "", "started": True, "finished": False, "top": 200, "bottom": 500, "height": 500})
 
     def test_shows_a_page_without_part_markers(self):
         live = LivePage(self.LAYOUT)
@@ -359,6 +359,8 @@ class LiveTest(unittest.TestCase):
         plain.add("<!doctype html><head>")
         self.assertFalse(plain.summary()["started"])
         plain.add("</head><body>")
+        self.assertFalse(plain.summary()["started"])
+        plain.add("<p>text</p>" * 60)
         self.assertTrue(plain.summary()["started"])
 
     def test_repeated_pictures_cannot_fill_the_memory(self):
@@ -546,6 +548,53 @@ class ServerTest(unittest.TestCase):
             self.assertIn(word, cookie)
         with self.assertRaises(ValueError):
             create_app(self.store, "http://not-secure.example")
+
+    def split_app(self):
+        """The builder as it runs behind a web app hosted elsewhere."""
+        site, secret = "https://site.example", "s" * 40
+        self.store = JobStore(Path(self.folder.name), lambda key: fake_client())
+        app = create_app(self.store, site, lambda key: fake_client(), secret)
+        patcher = mock.patch.object(self.store, "_start")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # Cookies are kept for the address in base_url. The builder itself has another address.
+        inside = TestClient(app, base_url="https://builder.host", headers={"x-builder-secret": secret, "x-visitor": "5.5.5.5", "origin": site})
+        return TestClient(app, base_url="https://builder.host"), inside, site
+
+    def test_only_the_web_app_with_the_secret_gets_in(self):
+        outside, inside, site = self.split_app()
+        self.assertEqual(outside.get("/health").json(), {"ok": True})
+        self.assertEqual(inside.get("/api/jobs").status_code, 200)
+        self.assertEqual(inside.get("/api/jobs", headers={"origin": "https://evil.example"}).status_code, 403)
+        for headers in ({}, {"origin": site}, {"x-builder-secret": "s" * 39}, {"x-builder-secret": "\u00e9".encode()}):
+            for path in ("/api/jobs", "/api/jobs/000000000000", "/api/tickets"):
+                self.assertEqual(outside.get(path, headers=headers).status_code, 403)
+        for site_address, secret in (("https://site.example", "short"), ("", "s" * 40)):
+            with self.assertRaises(ValueError):
+                create_app(self.store, site_address, secret=secret)
+
+    def test_recordings_go_straight_to_the_builder_with_a_ticket(self):
+        outside, inside, site = self.split_app()
+        ticket = inside.post("/api/tickets", json={}).json()["ticket"]
+        asked = outside.options("/api/jobs", headers={"origin": site, "access-control-request-method": "POST"})
+        self.assertEqual((asked.status_code, asked.headers["access-control-allow-origin"]), (204, site))
+        self.assertIn("x-ticket", asked.headers["access-control-allow-headers"])
+
+        def send(ticket, origin=site, key=KEY):
+            return outside.post("/api/jobs", data={"prompt": "A bakery"}, headers={"origin": origin, "x-ticket": ticket, "x-gemini-key": key})
+        self.assertEqual([send(ticket, "https://evil.example").status_code, send("made-up").status_code], [403, 403])
+        made = send(ticket)
+        self.assertEqual((made.status_code, made.headers["access-control-allow-origin"]), (200, site))
+        self.assertNotIn("set-cookie", made.headers)
+        # It belongs to the visitor who asked for the ticket, and each ticket works once.
+        self.assertEqual([job["id"] for job in inside.get("/api/jobs").json()], [made.json()["id"]])
+        self.assertEqual(self.store._visitors[made.json()["id"]], "5.5.5.5")
+        again = send(ticket)
+        self.assertEqual((again.status_code, again.headers["access-control-allow-origin"]), (403, site))
+        refused = send(inside.post("/api/tickets", json={}).json()["ticket"], key="bad")
+        self.assertEqual((refused.status_code, refused.headers["access-control-allow-origin"]), (401, site))
+        with mock.patch("src.server.app.TICKET_SECONDS", -1):
+            self.assertEqual(send(inside.post("/api/tickets", json={}).json()["ticket"]).status_code, 403)
 
     def slow_app(self):
         """An app whose Gemini never answers until the returned event is set."""

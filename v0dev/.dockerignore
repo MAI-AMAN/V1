@@ -1,0 +1,6 @@
+**
+!requirements.lock
+!config/**
+!src/**
+**/__pycache__
+**/.DS_Store

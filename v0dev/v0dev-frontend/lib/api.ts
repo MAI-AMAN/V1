@@ -47,6 +47,8 @@ export interface Live {
   id: string;
   /** False until there is something to see. */
   started: boolean;
+  /** True once the whole page has been sent. */
+  finished: boolean;
   top: number;
   bottom: number;
   height: number;
@@ -57,7 +59,11 @@ export const imageUrl = (id: string, name: string) => `/api/jobs/${id}/image/${n
 export const liveUrl = (id: string, live: string) => `/api/jobs/${id}/live/${live}`;
 export const pageUrl = (id: string, number: number) => `/api/jobs/${id}/page/${number}`;
 
-const UNREACHABLE = "Can't reach the builder. Check that it's running.";
+/** Set only when the web app and the builder run on different servers. */
+const BUILDER = process.env.NEXT_PUBLIC_BUILDER_URL ?? "";
+const isLocal = () => ["localhost", "127.0.0.1"].includes(window.location.hostname);
+const unreachable = () =>
+  isLocal() ? "Can't reach the builder. Check that it's running." : "The builder is offline right now. Try again in a few minutes.";
 
 export class RequestError extends Error {
   constructor(message: string, readonly status = 0) {
@@ -65,17 +71,19 @@ export class RequestError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+const request = <T>(path: string, init?: RequestInit) => send<T>(`/api/jobs${path}`, init);
+
+async function send<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`/api/jobs${path}`, init);
+    response = await fetch(url, init);
   } catch {
-    throw new RequestError(UNREACHABLE);
+    throw new RequestError(unreachable());
   }
   const body = await response.json().catch(() => null);
   // Our own replies are always JSON. Anything else came from something in between.
   if (!response.ok || body === null || typeof body !== "object") {
-    throw new RequestError(body?.error ?? UNREACHABLE, response.status);
+    throw new RequestError(typeof body?.error === "string" ? body.error : unreachable(), response.status);
   }
   return body as T;
 }
@@ -102,7 +110,9 @@ export async function createJob(prompt: string, video: File | null) {
   const form = new FormData();
   form.append("prompt", prompt);
   if (video) form.append("video", video);
-  return request<Job>("", { method: "POST", headers: withKey(), body: form });
+  if (!BUILDER) return request<Job>("", { method: "POST", headers: withKey(), body: form });
+  const { ticket } = await send<{ ticket: string }>("/api/tickets", { method: "POST", body: "{}" });
+  return send<Job>(`${BUILDER}/api/jobs`, { method: "POST", headers: withKey({ "X-Ticket": ticket }), body: form });
 }
 
 export async function checkKey(key: string) {
@@ -111,7 +121,7 @@ export async function checkKey(key: string) {
   const response = await fetch("/api/key", { method: "POST", headers: { "X-Gemini-Key": key } }).catch(() => null);
   if (response?.ok) return;
   const body = await response?.json().catch(() => null);
-  throw new Error(body?.error ?? UNREACHABLE);
+  throw new Error(typeof body?.error === "string" ? body.error : unreachable());
 }
 
 /** Loads a build, keeps it fresh while work is running, and checks again when the person returns to the tab. */

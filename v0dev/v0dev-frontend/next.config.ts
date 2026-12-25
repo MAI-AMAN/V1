@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 const api = `http://127.0.0.1:${process.env.API_PORT ?? 8787}`;
+// On Vercel the builder runs elsewhere, and recordings go straight to it.
+const builder = process.env.BUILDER_URL ? new URL(process.env.BUILDER_URL).origin : "";
+const hosted = Boolean(builder || process.env.VERCEL);
 const site = process.env.APP_ORIGIN ? new URL(process.env.APP_ORIGIN).hostname : null;
 const hosts = ["localhost", "127.0.0.1", ...(site ? [site] : [])].map((host) => host.replaceAll(".", "\\.")).join("|");
 const dev = process.env.NODE_ENV === "development";
@@ -12,7 +15,7 @@ const policy = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "media-src 'self' blob:",
-  `connect-src 'self'${dev ? " ws://localhost:* ws://127.0.0.1:*" : ""}`,
+  `connect-src 'self'${builder ? ` ${builder}` : ""}${dev ? " ws://localhost:* ws://127.0.0.1:*" : ""}`,
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'self'",
@@ -21,6 +24,7 @@ const policy = [
 
 const nextConfig: NextConfig = {
   devIndicators: false,
+  env: { NEXT_PUBLIC_BUILDER_URL: builder },
   poweredByHeader: false,
   images: { unoptimized: true },
   // Converting a long recording can take longer than the default 30 seconds.
@@ -41,6 +45,8 @@ const nextConfig: NextConfig = {
     ];
   },
   async rewrites() {
+    // proxy.ts does this on Vercel.
+    if (hosted) return [];
     // Only known addresses reach the builder. A site that points its own name at this computer gets a 404.
     return [{ source: "/api/:path*", has: [{ type: "host", value: `(${hosts})` }], destination: `${api}/api/:path*` }];
   },

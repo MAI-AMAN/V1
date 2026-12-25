@@ -10,8 +10,10 @@ END = re.compile(r"</html>", re.I)
 BODY = re.compile(r"</head>|<body\b", re.I)
 # How much of the page may arrive without part markers before it is shown anyway.
 UNMARKED = 2500
+# An empty page would flash white, so wait for something to see.
+FIRST_LOOK = 600
 # Keeps the newest lines in view while the page grows, without any script. Scrolling up stops it.
-FOLLOW = ('<style>html{scroll-snap-type:y proximity}'
+FOLLOW = ('<style>html{scroll-snap-type:y proximity!important;scroll-behavior:auto!important}'
           'html::after{content:"";display:block;height:1px;scroll-snap-align:end}</style>')
 
 
@@ -85,7 +87,9 @@ class LivePage:
     def summary(self) -> dict:
         """What the web app needs to place the page over the recording. Positions are in page pixels."""
         if not self.layout:
-            return {"id": self.id, "started": self._body is not None, "top": 0, "bottom": 0, "height": 0}
+            return {"id": self.id, "started": (self._body or 0) > FIRST_LOOK or self._ended, "finished": self.finished,
+                    "top": 0, "bottom": 0, "height": 0}
         height = self.layout.parts[-1][1]
         top, bottom = self.layout.parts[self.part - 1][:2] if self.part else (0, height if self._unmarked else 0)
-        return {"id": self.id, "started": bottom > 0, "top": top, "bottom": bottom, "height": height}
+        return {"id": self.id, "started": bottom > 0, "finished": self.finished,
+                "top": top, "bottom": bottom, "height": height}
