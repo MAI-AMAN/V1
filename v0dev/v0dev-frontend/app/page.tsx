@@ -1,12 +1,13 @@
 "use client";
 
-import { KeyIcon, TrashIcon } from "@phosphor-icons/react";
+import { TrashIcon } from "@phosphor-icons/react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Composer } from "@/components/composer";
+import { KeyIcon, V1Mark } from "@/components/icons";
 import { useKey } from "@/components/key-dialog";
 import { LatticeLoader } from "@/components/react-bits/LatticeLoader";
 import ShinyText from "@/components/react-bits/ShinyText";
@@ -116,9 +117,9 @@ export default function HomePage() {
     >
       <Backdrop paused={sending || recorder.recording} className={cn("fixed inset-0 -z-10", jobs?.length ? "data-[ready=true]:opacity-45" : "data-[ready=true]:opacity-85")} />
       <header className="flex h-14 items-center justify-between">
-        <span className="text-[17px] font-semibold tracking-tight">V1</span>
+        <V1Mark className="size-7" />
         <Button variant="ghost" className="-mr-3" onClick={() => void askForKey()}>
-          <KeyIcon />
+          <KeyIcon className="size-5 opacity-100" />
           Gemini key
         </Button>
       </header>

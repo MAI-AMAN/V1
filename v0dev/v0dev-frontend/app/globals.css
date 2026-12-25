@@ -77,6 +77,18 @@
   animation: reading-sweep 2.8s linear infinite;
 }
 
+/* An added recording settles into the prompt box. */
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+}
+
+.appear {
+  animation: appear 0.2s ease-out;
+}
+
 @keyframes reading-sweep {
   from {
     transform: translateY(-100%);
@@ -108,6 +120,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .appear {
+    animation: none;
+  }
+
   .lattice-cell {
     opacity: 0.7;
     animation: none;

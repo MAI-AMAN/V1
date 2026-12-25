@@ -1,9 +1,11 @@
 "use client";
 
-import { ArrowUpIcon, PlusIcon, StopIcon, VideoCameraIcon, XIcon } from "@phosphor-icons/react";
+import { XIcon } from "@phosphor-icons/react";
 import { useRef } from "react";
 
+import { SendButton } from "@/components/beui/send-button";
 import { Hint } from "@/components/hint";
+import { AddIcon, RecordIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -24,6 +26,9 @@ interface ComposerProps {
   recorder?: { seconds: number | null; start: () => void; stop: () => void };
 }
 
+/** The round buttons for adding a recording. */
+const tool = "size-9 rounded-full border-0 bg-muted hover:bg-input sm:size-9";
+
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
 export function Composer(props: ComposerProps) {
@@ -33,15 +38,15 @@ export function Composer(props: ComposerProps) {
 
   return (
     <form
-      className={cn("bg-raised", compact ? "rounded-2xl p-2" : "rounded-3xl p-3")}
+      className={cn("bg-raised transition-colors focus-within:bg-[#252525]", compact ? "rounded-2xl p-2" : "rounded-[28px] p-3")}
       onSubmit={(event) => {
         event.preventDefault();
         if (canSend && !sending) props.onSend();
       }}
     >
       {video ? (
-        <div className="relative mb-2 w-44">
-          <video src={video.url} muted playsInline preload="metadata" className="aspect-video w-full rounded-xl bg-black object-cover" />
+        <div className="appear relative mb-2 w-44">
+          <video src={video.url} muted playsInline preload="metadata" className="aspect-video w-full rounded-2xl bg-black object-cover" />
           <button
             type="button"
             aria-label="Remove recording"
@@ -54,30 +59,33 @@ export function Composer(props: ComposerProps) {
         </div>
       ) : null}
 
-      <textarea
-        aria-label={props.label}
-        value={value}
-        disabled={disabled}
-        maxLength={compact ? 2000 : 5000}
-        placeholder={props.placeholder}
-        onChange={(event) => props.onChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            event.currentTarget.form?.requestSubmit();
-          }
-        }}
-        className={cn(
-          "scroll-thin field-sizing-content block max-h-52 w-full resize-none bg-transparent px-2 outline-none placeholder:text-muted-foreground disabled:opacity-60",
-          compact ? "min-h-9 py-1.5" : "min-h-12 py-1.5 text-base",
-        )}
-      />
+      {/* The hidden copy of the text sets the height, so the box grows with it in every browser. */}
+      <div className={cn("relative", !compact && "text-base")}>
+        <div aria-hidden="true" className={cn("invisible max-h-52 overflow-hidden px-2 py-1.5 break-words whitespace-pre-wrap", compact ? "min-h-9" : "min-h-14")}>
+          {`${value || props.placeholder}\u200b`}
+        </div>
+        <textarea
+          aria-label={props.label}
+          value={value}
+          disabled={disabled}
+          maxLength={compact ? 2000 : 5000}
+          placeholder={props.placeholder}
+          onChange={(event) => props.onChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              event.currentTarget.form?.requestSubmit();
+            }
+          }}
+          className="scroll-thin absolute inset-0 size-full resize-none bg-transparent px-2 py-1.5 outline-none placeholder:text-muted-foreground disabled:opacity-60"
+        />
+      </div>
 
-      <div className="flex items-center gap-1 pt-1">
+      <div className={cn("flex items-center gap-1.5 pt-1", !compact && "min-h-10")}>
         {recorder && seconds !== null ? (
           <>
             <span className="flex items-center gap-2 px-2 text-sm tabular-nums" role="status">
-              <span className="size-2 animate-pulse rounded-full bg-destructive" />
+              <span className="size-2 rounded-full bg-destructive" />
               {clock(seconds)}
               <span className="text-muted-foreground">Scroll slowly from top to bottom</span>
             </span>
@@ -100,33 +108,20 @@ export function Composer(props: ComposerProps) {
                   }}
                 />
                 <Hint text="Upload a recording">
-                  <Button type="button" variant="ghost" size="icon" className="rounded-full" aria-label="Upload a recording" disabled={disabled} onClick={() => input.current?.click()}>
-                    <PlusIcon />
+                  <Button type="button" variant="ghost" size="icon" className={tool} aria-label="Upload a recording" disabled={disabled} onClick={() => input.current?.click()}>
+                    <AddIcon className="size-[22px] opacity-100" />
                   </Button>
                 </Hint>
                 <Hint text="Record a website">
-                  <Button type="button" variant="ghost" size="icon" className="rounded-full" aria-label="Record a website" disabled={disabled} onClick={recorder.start}>
-                    <VideoCameraIcon />
+                  <Button type="button" variant="ghost" size="icon" className={cn(tool, "group/record")} aria-label="Record a website" disabled={disabled} onClick={recorder.start}>
+                    <RecordIcon className="size-[22px] opacity-100" />
                   </Button>
                 </Hint>
               </>
             ) : null}
-            {props.onStop ? (
-              <Hint text="Stop">
-                <Button type="button" size="icon" variant="secondary" className="ml-auto rounded-full" aria-label="Stop" onClick={props.onStop}>
-                  <StopIcon weight="fill" />
-                </Button>
-              </Hint>
-            ) : (
-              <button
-                type="submit"
-                aria-label="Send"
-                disabled={!canSend || sending}
-                className="ml-auto grid size-8 place-items-center rounded-full bg-brand text-white outline-none transition-colors hover:bg-[#5593f7] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-raised disabled:cursor-default disabled:bg-input disabled:text-muted-foreground"
-              >
-                <ArrowUpIcon size={16} weight="bold" />
-              </button>
-            )}
+            <span className="ml-auto">
+              <SendButton ready={canSend} working={Boolean(sending || props.onStop)} onStop={props.onStop} className={compact ? "size-8" : "size-9"} />
+            </span>
           </>
         )}
       </div>
