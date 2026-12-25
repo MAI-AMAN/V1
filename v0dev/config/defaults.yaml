@@ -2,7 +2,7 @@
 
 # Gemini API settings
 gemini:
-  model: "gemini-2.5-flash"   # Model used for video analysis
+  model: "gemini-3.8-flash"   # Model used for video analysis
   cleanup_remote: true         # Delete uploaded file from Gemini after analysis
   poll_interval: 5             # Seconds between file-state polling
   max_wait: 300                # Max seconds to wait for file to be processed

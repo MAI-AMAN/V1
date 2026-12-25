@@ -1,0 +1,34 @@
+# HTTPS proxy for serving v0dev to other people. Replace the address, then run: caddy run --config Caddyfile
+# Large floods from many machines need a service such as Cloudflare in front of this.
+{
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 8m
+			idle 1m
+		}
+		max_header_size 32KB
+	}
+}
+
+your-site.example {
+	header Strict-Transport-Security "max-age=31536000"
+
+	# Straight to the builder, so large videos don't pass through the web app's memory.
+	handle /api/* {
+		request_body {
+			max_size 205MB
+		}
+		reverse_proxy 127.0.0.1:8787 {
+			# Pages being written are shown as they arrive.
+			flush_interval 200ms
+		}
+	}
+
+	handle {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy 127.0.0.1:3000
+	}
+}

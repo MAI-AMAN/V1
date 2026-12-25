@@ -57,7 +57,7 @@ class VisionPipeline:
         api_key: Optional[str] = None,
         config_path: str = "config/defaults.yaml",
         extract_frames: bool = False,
-        model: str = "gemini-2.5-flash",
+        model: str = "gemini-3.8-flash",
         cleanup_remote: bool = True,
     ):
         self.config = load_config(config_path)

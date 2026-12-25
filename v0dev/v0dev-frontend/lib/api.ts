@@ -1,65 +1,185 @@
-import axios from "axios";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import type {
-  AnalyzePromptResponse,
-  CreativeSpec,
-  EnhancePromptResponse,
-  GenerateResponse,
-  JobStatusResponse,
-  McqResponse,
-  MergeAnswersResponse,
-  UploadVideoResponse,
-} from "@/lib/types";
+import { readKey } from "@/lib/key";
 
-const api = axios.create({
-  baseURL: "/api",
-});
+export type Status = "queued" | "running" | "asking" | "done" | "failed";
 
-export async function enhancePrompt(prompt: string): Promise<EnhancePromptResponse> {
-  const { data } = await api.post<EnhancePromptResponse>("/enhance-prompt", { prompt });
-  return data;
+export interface Version {
+  number: number;
+  label: string;
+  model: string | null;
+  score: number | null;
+  parts: { structure: number; colour: number; length: number } | null;
 }
 
-export async function analyzePrompt(prompt: string): Promise<AnalyzePromptResponse> {
-  const { data } = await api.post<AnalyzePromptResponse>("/analyze-prompt", { prompt });
-  return data;
+export interface Question {
+  id: string;
+  question: string;
+  options: string[];
 }
 
-export async function uploadVideo(file: File): Promise<UploadVideoResponse> {
-  const formData = new FormData();
-  formData.append("video", file);
-  const { data } = await api.post<UploadVideoResponse>("/upload-video", formData, {
-    headers: {
-      "Content-Type": "multipart/form-data",
-    },
-  });
-  return data;
+export interface JobSummary {
+  id: string;
+  title: string;
+  mode: "video" | "prompt";
+  status: Status;
+  created: number;
+  current: number | null;
 }
 
-export async function getJobStatus(jobId: string): Promise<JobStatusResponse> {
-  const { data } = await api.get<JobStatusResponse>(`/job-status/${jobId}`);
-  return data;
+export interface Job extends JobSummary {
+  prompt: string;
+  step: string;
+  error: string | null;
+  /** What the person can fix: a rejected key, or a used-up limit. */
+  problem?: "key" | "limit" | null;
+  questions: Question[];
+  answers: Record<string, string>;
+  versions: Version[];
+  reference: boolean;
+  task: "video" | "plan" | "build" | "change";
+  instruction?: string;
+  /** The first version while it is being written. Positions are in page pixels, over the recording. */
+  live?: Live | null;
 }
 
-export async function getCreativeSpec(jobId: string): Promise<CreativeSpec> {
-  const { data } = await api.get<CreativeSpec>(`/creative-spec/${jobId}`);
-  return data;
+export interface Live {
+  id: string;
+  /** False until there is something to see. */
+  started: boolean;
+  top: number;
+  bottom: number;
+  height: number;
 }
 
-export async function getMcqQuestions(jobId: string): Promise<McqResponse> {
-  const { data } = await api.get<McqResponse>(`/mcq-questions/${jobId}`);
-  return data;
+export const isBusy = (status: Status) => status === "queued" || status === "running";
+export const imageUrl = (id: string, name: string) => `/api/jobs/${id}/image/${name}`;
+export const liveUrl = (id: string, live: string) => `/api/jobs/${id}/live/${live}`;
+export const pageUrl = (id: string, number: number) => `/api/jobs/${id}/page/${number}`;
+
+const UNREACHABLE = "Can't reach the builder. Check that it's running.";
+
+export class RequestError extends Error {
+  constructor(message: string, readonly status = 0) {
+    super(message);
+  }
 }
 
-export async function mergeAnswers(
-  jobId: string,
-  answers: Record<string, string | string[]>,
-): Promise<MergeAnswersResponse> {
-  const { data } = await api.post<MergeAnswersResponse>("/merge-answers", { jobId, answers });
-  return data;
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/jobs${path}`, init);
+  } catch {
+    throw new RequestError(UNREACHABLE);
+  }
+  const body = await response.json().catch(() => null);
+  // Our own replies are always JSON. Anything else came from something in between.
+  if (!response.ok || body === null || typeof body !== "object") {
+    throw new RequestError(body?.error ?? UNREACHABLE, response.status);
+  }
+  return body as T;
 }
 
-export async function generateWebsite(jobId: string): Promise<GenerateResponse> {
-  const { data } = await api.post<GenerateResponse>("/generate", { jobId });
-  return data;
+/** Adds the person's key, only for requests that use Gemini. */
+const withKey = (headers: Record<string, string> = {}) => ({ ...headers, "X-Gemini-Key": readKey() ?? "" });
+
+const post = <T>(path: string, body: unknown = {}, headers: Record<string, string> = {}) =>
+  request<T>(path, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
+
+export const listJobs = () => request<JobSummary[]>("");
+export const deleteJob = (id: string) => request(`/${id}`, { method: "DELETE" });
+export const sendAnswers = (id: string, answers: Record<string, string>) => post<Job>(`/${id}/answers`, { answers }, withKey());
+export const askChange = (id: string, instruction: string) => post<Job>(`/${id}/change`, { instruction }, withKey());
+export const chooseVersion = (id: string, number: number) => post<Job>(`/${id}/choose`, { number });
+export const retryJob = (id: string) => post<Job>(`/${id}/retry`, {}, withKey());
+export const stopJob = (id: string) => post<Job>(`/${id}/stop`);
+
+export const MAX_UPLOAD = 200 * 1024 * 1024;
+export const TOO_BIG = "That video is over 200 MB. Try a shorter one.";
+
+export async function createJob(prompt: string, video: File | null) {
+  if (video && video.size > MAX_UPLOAD) throw new Error(TOO_BIG);
+  const form = new FormData();
+  form.append("prompt", prompt);
+  if (video) form.append("video", video);
+  return request<Job>("", { method: "POST", headers: withKey(), body: form });
+}
+
+export async function checkKey(key: string) {
+  // Header values can only hold plain characters, so catch a wrong paste here.
+  if (!/^[\w.-]{20,200}$/.test(key)) throw new Error("That doesn't look like a Gemini key.");
+  const response = await fetch("/api/key", { method: "POST", headers: { "X-Gemini-Key": key } }).catch(() => null);
+  if (response?.ok) return;
+  const body = await response?.json().catch(() => null);
+  throw new Error(body?.error ?? UNREACHABLE);
+}
+
+/** Loads a build, keeps it fresh while work is running, and checks again when the person returns to the tab. */
+export function useJob(id: string) {
+  const [job, setJob] = useState<Job | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
+  // Replies to older requests are dropped, so a slow one can't undo something newer.
+  const latest = useRef(0);
+  const busy = !missing && (job ? isBusy(job.status) : true);
+
+  const load = useCallback(async () => {
+    const ticket = ++latest.current;
+    try {
+      const next = await request<Job>(`/${id}`);
+      if (ticket !== latest.current) return;
+      setJob(next);
+      setError(null);
+    } catch (problem) {
+      if (ticket !== latest.current) return;
+      setError((problem as Error).message);
+      if ((problem as RequestError).status === 404) {
+        setMissing(true);
+        setJob(null);
+      }
+    }
+  }, [id]);
+
+  useEffect(() => {
+    if (!busy) return;
+    let active = true;
+    let timer: number;
+    const poll = async () => {
+      await load();
+      if (active) timer = window.setTimeout(poll, 1500);
+    };
+    timer = window.setTimeout(poll, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [busy, load]);
+
+  useEffect(() => {
+    if (busy || missing) return;
+    const refresh = () => document.visibilityState === "visible" && void load();
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
+  }, [busy, missing, load]);
+
+  /** Runs an action, then shows the build it returns. */
+  const act = useCallback(async (action: Promise<Job>) => {
+    const ticket = ++latest.current;
+    try {
+      const next = await action;
+      if (ticket === latest.current) {
+        setJob(next);
+        setError(null);
+      }
+      return true;
+    } catch (problem) {
+      const { status, message } = problem as RequestError;
+      // Another tab changed this build, so show what it is now along with the message.
+      if (status === 409 || status === 404) await load();
+      setError(message);
+      return false;
+    }
+  }, [load]);
+
+  return { job, error, act };
 }

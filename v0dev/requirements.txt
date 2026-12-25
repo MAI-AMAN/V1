@@ -1,22 +1,36 @@
-
+# Lowest versions without known security problems. dev.sh installs the exact set in requirements.lock.
 # Gemini AI — primary analysis engine
-google-generativeai>=0.8.0
+google-genai>=3.12
 
 # .env file support
-python-dotenv>=1.0.0
+python-dotenv>=1.2.2
 
 # Video processing (metadata + optional frame extraction)
-opencv-python==4.8.1.78
-ffmpeg-python==0.2.0
+opencv-python>=4.8
+ffmpeg-python>=0.2
 
 # Numerical computation
-numpy==1.24.3
+numpy>=1.24
 
-# Image similarity metrics (SSIM) — retained for optional use
-scikit-image==0.21.0
+# Image similarity metrics (SSIM)
+scikit-image>=0.21
 
 # Configuration
-PyYAML==6.0.1
+PyYAML>=6.0.1
 
-# Progress tracking
-tqdm==4.66.1
+
+# Browser used to check generated pages (then run: playwright install chromium-headless-shell)
+playwright>=1.50
+Pillow>=13
+
+# Local API
+fastapi>=0.110
+uvicorn>=0.29
+starlette>=1.3.1
+anyio>=4.14.2
+urllib3>=2.8
+requests>=2.33
+python-multipart>=0.0.31
+
+# Used by the original frame extraction script
+tqdm>=4.66

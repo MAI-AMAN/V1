@@ -8,7 +8,7 @@ Options:
     --output PATH       Where to write observations.json
                         (default: data/output/observations.json)
     --model  MODEL      Gemini model name
-                        (default: gemini-2.5-flash)
+                        (default: gemini-3.8-flash)
     --frames            Also run frame extraction (stage 2)
     --no-cleanup        Keep the uploaded file on Gemini's servers
     --min-confidence F  Drop observations below this threshold (0.0–1.0)
@@ -55,9 +55,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--model",
-        default="gemini-2.5-flash",
+        default="gemini-3.8-flash",
         metavar="MODEL",
-        help="Gemini model name (default: gemini-2.5-flash)",
+        help="Gemini model name (default: gemini-3.8-flash)",
     )
     p.add_argument(
         "--frames",

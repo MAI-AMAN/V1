@@ -2,9 +2,7 @@
 .env
 
 # Data directories
-data/input/
-data/frames/
-data/output/
+data/
 
 # Python
 __pycache__/
@@ -15,4 +13,3 @@ venv/
 
 # Local artifacts
 .DS_Store
-package-lock.json

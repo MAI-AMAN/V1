@@ -9,8 +9,6 @@ import logging
 from pathlib import Path
 from typing import Any
 
-import google.generativeai as genai
-
 from src.vision.gemini_client import GeminiClient, GeminiClientError
 
 logger = logging.getLogger(__name__)
@@ -177,17 +175,9 @@ Rules for multi:
 
 def _generate_with_gemini(client: GeminiClient, prompt: str) -> str:
     try:
-        model = genai.GenerativeModel(client.model_name)
-        response = model.generate_content(
-            prompt,
-            generation_config={
-                "temperature": 0.2,
-                "response_mime_type": "application/json",
-            },
-        )
-        return response.text
+        return client.generate(prompt)
     except Exception as exc:
-        raise GeminiClientError(f"MCQ generation request failed: {exc}") from exc
+        raise GeminiClientError(f"MCQ generation request failed: {exc}") from None
 
 
 def _validate_questions(raw: Any) -> list[dict[str, Any]]:
