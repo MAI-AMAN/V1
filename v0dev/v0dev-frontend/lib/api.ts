@@ -120,6 +120,20 @@ async function send<T>(url: string, init: RequestInit = {}, options: Options = {
   return body as T;
 }
 
+/** Read the same self-contained HTML the preview loads, without sending a Gemini key. */
+export async function readPage(url: string, signal: AbortSignal): Promise<string> {
+  const read = () => fetch(url, { signal, redirect: "error" });
+  let response = await read();
+  if (BUILDER && [410, 502].includes(response.status)) {
+    await wake();
+    response = await read();
+  }
+  if (!response.ok || !response.headers.get("content-type")?.startsWith("text/html")) {
+    throw new RequestError("Couldn’t load this version’s code.", response.status);
+  }
+  return response.text();
+}
+
 /** Adds the person's key, only for requests that use Gemini. */
 const withKey = (headers: Record<string, string> = {}) => ({ ...headers, "X-Gemini-Key": readKey() ?? "" });
 

@@ -1,9 +1,10 @@
 "use client";
 
-import { ArrowLeftIcon, ArrowSquareOutIcon, DesktopIcon, DeviceMobileIcon, DownloadSimpleIcon } from "@phosphor-icons/react";
+import { ArrowLeftIcon, ArrowSquareOutIcon, CodeIcon, DesktopIcon, DeviceMobileIcon, DownloadSimpleIcon } from "@phosphor-icons/react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { CodeView } from "@/components/code-view";
 import { PageCompare } from "@/components/compare/page-compare";
 import { Composer } from "@/components/composer";
 import { Hint } from "@/components/hint";
@@ -18,13 +19,13 @@ import { askChange, chooseVersion, imageUrl, isBusy, type Job, type Live, liveUr
 import { useSize } from "@/lib/use-size";
 import { cn } from "@/lib/utils";
 
-type View = "preview" | "compare";
+type View = "Site" | "Code" | "Compare";
 type Device = "desktop" | "phone";
 
 export function Workspace({ id }: { id: string }) {
   const { job, error, act } = useJob(id);
   const { askForKey, ensureKey } = useKey();
-  const [view, setView] = useState<View>("preview");
+  const [view, setView] = useState<View>("Site");
   const [device, setDevice] = useState<Device>("desktop");
   const [picked, setPicked] = useState<number | null>(null);
   const [change, setChange] = useState("");
@@ -49,7 +50,7 @@ export function Workspace({ id }: { id: string }) {
   const busy = isBusy(job.status);
   // While work is running, follow the newest best version unless the person picked one.
   const shown = picked !== null && picked < job.versions.length ? picked : job.current;
-  const comparing = view === "compare" && job.reference && shown !== null;
+  const activeView = view === "Compare" && !job.reference ? "Site" : view;
 
   const pick = (number: number) => {
     setPicked(number);
@@ -108,32 +109,39 @@ export function Workspace({ id }: { id: string }) {
       </aside>
 
       <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-panel">
-        <div className="flex h-12 shrink-0 items-center gap-2 px-2">
+        <div className="flex h-12 shrink-0 items-center gap-2 px-2 max-sm:gap-1 max-sm:px-1">
           <Button variant="ghost" size="icon" className="rounded-full lg:hidden" aria-label="All websites" render={<Link href="/" />}>
             <ArrowLeftIcon />
           </Button>
           {shown !== null ? (
             <>
-              {job.reference ? (
-                <SegmentedControl aria-label="View" role="group">
-                  {(["preview", "compare"] as const).map((item) => (
-                    <SegmentedControlItem key={item} aria-pressed={view === item} data-pressed={view === item ? "" : undefined} onClick={() => setView(item)}>
-                      {item === "preview" ? "Preview" : "Compare"}
+              <SegmentedControl aria-label="View" role="group" className="shrink-0">
+                {(["Site", "Code", "Compare"] as const).map((item) => (
+                  item === "Compare" && !job.reference ? null : (
+                    <SegmentedControlItem
+                      key={item}
+                      className="max-sm:px-1.5 max-sm:text-sm"
+                      aria-pressed={activeView === item}
+                      data-pressed={activeView === item ? "" : undefined}
+                      onClick={() => setView(item)}
+                    >
+                      {item === "Code" ? <CodeIcon className="max-sm:hidden" /> : null}
+                      {item}
                     </SegmentedControlItem>
-                  ))}
-                </SegmentedControl>
-              ) : null}
-              {comparing ? null : (
+                  )
+                ))}
+              </SegmentedControl>
+              {activeView === "Site" ? (
                 <div role="group" aria-label="Screen size" className="flex gap-0.5">
                   {([["desktop", "Desktop", DesktopIcon], ["phone", "Phone", DeviceMobileIcon]] as const).map(([key, name, Icon]) => (
                     <Hint key={key} text={name} side="bottom">
-                      <Button variant="ghost" size="icon" aria-label={name} aria-pressed={device === key} className={cn(device === key ? "bg-input" : "text-muted-foreground")} onClick={() => setDevice(key)}>
+                      <Button variant="ghost" size="icon" aria-label={name} aria-pressed={device === key} className={cn(device === key && "max-[375px]:hidden", device === key ? "bg-input" : "text-muted-foreground")} onClick={() => setDevice(key)}>
                         <Icon />
                       </Button>
                     </Hint>
                   ))}
                 </div>
-              )}
+              ) : null}
               <div className="ml-auto flex items-center gap-1">
                 <Hint text="Open in a new tab" side="bottom">
                   <Button variant="ghost" size="icon" aria-label="Open in a new tab" className="max-sm:hidden" render={<a href={pageUrl(id, shown)} target="_blank" rel="noreferrer" />}>
@@ -153,10 +161,10 @@ export function Workspace({ id }: { id: string }) {
             <Questions questions={job.questions} sending={sending} onSend={(answers) => run(() => sendAnswers(id, answers))} />
           ) : shown === null ? (
             <Waiting job={job} busy={busy} sending={sending} onChangeKey={() => void askForKey()} onRetry={() => run(() => retryJob(id))} />
-          ) : comparing ? (
+          ) : activeView === "Compare" ? (
             <PageCompare before={imageUrl(id, "reference")} after={imageUrl(id, `v${shown}`)} />
           ) : (
-            <Preview key={shown} src={pageUrl(id, shown)} device={device} title={job.title} />
+            <VersionPane key={pageUrl(id, shown)} src={pageUrl(id, shown)} device={device} title={job.title} code={activeView === "Code"} />
           )}
         </div>
       </section>
@@ -345,6 +353,28 @@ function Recording({ id, title, busy, live }: { id: string; title: string; busy:
 function LivePreview({ id, title, live }: { id: string; title: string; live: Live }) {
   const { src, onLoad } = useLiveSource(id, live);
   return <Preview src={src} device="desktop" title={title} onLoad={onLoad} />;
+}
+
+/** Keep a visited preview mounted so reading the code preserves the site's scroll position. */
+function VersionPane({ src, device, title, code }: { src: string; device: Device; title: string; code: boolean }) {
+  const [visited, setVisited] = useState({ site: !code, code });
+  if (code && !visited.code) setVisited({ ...visited, code: true });
+  if (!code && !visited.site) setVisited({ ...visited, site: true });
+
+  return (
+    <>
+      {visited.site ? (
+        <div className={cn("absolute inset-0", code && "invisible")} inert={code}>
+          <Preview src={src} device={device} title={title} />
+        </div>
+      ) : null}
+      {visited.code ? (
+        <div hidden={!code} className="h-full">
+          <CodeView src={src} />
+        </div>
+      ) : null}
+    </>
+  );
 }
 
 function Preview({ src, device, title, onLoad }: { src: string; device: Device; title: string; onLoad?: () => void }) {

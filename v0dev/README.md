@@ -18,6 +18,12 @@ The score is 50% layout, 30% colour and 20% page length. An unrelated page usual
 
 If a Gemini model is busy, the next one is tried. The list is in `src/vision/gemini_client.py`.
 
+## Viewing generated code
+
+After a version finishes, **Site** shows the page and **Code** shows the same version as read-only text. **Show assets** expands embedded image and font data. **Copy code** always copies the complete preview HTML. The preview’s security headers do not travel with copied text. Use **Download** for a ZIP with a security policy in the HTML and separate image files.
+
+With the frontend running locally, run `.venv/bin/python scripts/check_code_view.py` from `v0dev` to check switching, retry, copying and version selection with sample data.
+
 ## Limits
 
 - Gemini's free tier allowed 20 requests per model per day when this was written. One recording uses about three to seven: one or two on the light model that finds the sections, one to write the page, up to four repairs and one to describe the motion. When the main models are used up for the day, the light model takes over, with weaker results.

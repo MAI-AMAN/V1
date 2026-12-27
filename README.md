@@ -16,6 +16,7 @@
 - **Checks its own work.** Each version is compared with the recording and scored. The weakest sections are repaired, and only improvements are kept.
 - **Builds from a sentence.** It asks a few short questions, then checks the page on desktop and phone.
 - **Shows its progress.** The first version appears while it's being written.
+- **Switch between Site and Code.** Inspect the selected version’s HTML and CSS. Copy code includes the full embedded images and fonts, even when their long data strings are folded.
 - **Keeps going from there.** Ask for changes, compare versions, and download the page as plain HTML and CSS.
 
 ## A real result
